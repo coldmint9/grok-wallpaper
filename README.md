@@ -20,6 +20,10 @@
 | :---: | :---: | :---: | :---: |
 | ![桌宠迈步行走](docs/assets/pet-walk.webp) | ![桌宠捧着笔记本书写](docs/assets/pet-notes.webp) | ![桌宠侧身靠墙](docs/assets/pet-lean.webp) | ![桌宠举手欢呼](docs/assets/pet-cheer.webp) |
 
+> 🥚 **小彩蛋**　下次逛 [X.com](https://x.com/) 时，记得带上她。刷到喜欢的帖子，点个赞，再偷偷看她一眼。
+>
+> 需要开发版桌宠和 X Pet Bridge 浏览器扩展。
+
 以上动图取自桌宠实际播放的透明视频。关闭穿透模式后，可以试试这几种互动。
 
 - **单击或拖动**　单击会随机触发一个动作。把她拖到屏幕左右边缘，她会靠墙休息；拖到屏幕底部的 Dock 附近，她会坐下。拖离后，她会站起来。
@@ -137,6 +141,8 @@ curl --noproxy '*' -s http://127.0.0.1:4789/environment \
 - **[Desktop pet](#桌宠模式)** floats above other windows, even with the live wallpaper off. Click for a random action, drag the character to the Dock to sit, or choose follow, roam or stay. The animations above come from the actual transparent clips.
 - **[Live wallpaper](#壁纸模式)** sits behind desktop icons and lets clicks pass through. Classic mode plays nine 2K clips. The layered preview renders the room, character and view separately so the weather can change mid-action.
 - **[Weather and lighting](#天气系统)** work independently. Try a rainy night with warm lamps, or let the app follow local time and weather. The weather service estimates location by IP and checks Open-Meteo about every 30 minutes.
+
+> 🥚 **Easter egg**　Take her along next time you browse [X.com](https://x.com/). When you like a post, sneak a glance at her. Requires the development build and the X Pet Bridge browser extension.
 
 **Availability.** The [v0.1.0 download](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0) contains the classic 2K pack. The desktop pet, layered animation and updated window effects shown above are development previews.
 
