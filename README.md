@@ -1,177 +1,111 @@
+![庆祝 Grok 4.8 诞生，角色轻托点着蜡烛的生日蛋糕](docs/grok-4.8-banner.png)
+
 # Grok Wallpaper
 
-**跟随 AI Agent 状态变化的 macOS 原生动态壁纸。**  
-**A native macOS live wallpaper that responds to your AI agent.**
+**让 Mac 桌面跟着 AI Agent 一起工作。** Agent 开始思考，窗边的角色就停下打字。等任务执行完，她会拍手庆祝。想保留自己的壁纸？也可以让她以桌宠的形式留在窗口旁。
 
-[中文](#中文) · [English](#english) · [GitHub](https://github.com/coldmint9/grok-wallpaper)
+**macOS 13+ · Apple Silicon**　 [桌宠模式](#桌宠模式) · [壁纸模式](#壁纸模式) · [天气系统](#天气系统) · [安装](#安装与启动) · [接入 Agent](#接入-agent) · [English](#english)
 
-![16:9 2K panoramic office wallpaper](docs/preview-panoramic.jpg)
+![分层壁纸动画，依次展示晴天打字、雨夜思考和黄昏庆祝](docs/assets/wallpaper.webp)
 
-![Daylight, sunset, thunderstorm, and snow previews](docs/preview-weather.jpg)
+*晴天打字 → 雨夜思考 → 黄昏庆祝。动图用应用的 Metal 渲染器和角色视频导出，依次演示三组设置。*
 
-## 中文
+> **版本说明**　[公开下载的 v0.1.0 素材包](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0)提供经典 2K 壁纸。下方的桌宠、分层角色和新版窗景来自开发版，尚未随该素材包发布。
 
-角色会随着 Agent 的工作状态切换动作：思考、搜索、工作、写作，以及完成后的庆祝。壁纸位于桌面图标下方，不拦截鼠标，不显示 Dock 图标，所有控制都在顶部菜单栏中完成。
+## 桌宠模式
 
-- **原生与低占用**：Swift + AppKit，使用 VideoToolbox 硬件解码和 GPU 合成，以 CPU 占用低于 2% 为设计目标；实际占用取决于设备和设置。全屏应用遮挡或息屏时自动暂停。
-- **九种状态**：`waking`、`idle`、`listening`、`thinking`、`searching`、`loading`、`working`、`writing`、`celebrate`。默认素材为 2560×1440、24 fps，双播放器交叉淡化切换。
-- **24–120 fps**：菜单栏可选 24、30、60、120 fps。高帧率需要预先插帧，见下文。
-- **独立的时间、天气与室内光**：三个环境变量可以自由组合。
-- **本地音乐**：导入单曲或文件夹，循环播放并调节音量。
-- **一张图生成自定义场景**：通过 MCP + Skill，让任意支持生图和生视频的 Agent 创建新壁纸。
+在菜单栏勾选「桌宠模式（桌面悬浮）」，角色就会出现在应用窗口前。关掉「动态壁纸」后，桌宠仍会响应点击和 Agent 事件。写代码时可以把她留在屏幕边缘，需要操作下方窗口时，打开「桌宠设置 → 穿透模式」即可。
 
-### 安装与构建
+| 跟随鼠标 | 工作时记笔记 | 靠在屏幕边缘 | 完成后欢呼 |
+| :---: | :---: | :---: | :---: |
+| ![桌宠迈步行走](docs/assets/pet-walk.webp) | ![桌宠捧着笔记本书写](docs/assets/pet-notes.webp) | ![桌宠侧身靠墙](docs/assets/pet-lean.webp) | ![桌宠举手欢呼](docs/assets/pet-cheer.webp) |
 
-需要 macOS 13+ 和 Xcode Command Line Tools（`xcode-select --install`）。
+以上动图取自桌宠实际播放的透明视频。关闭穿透模式后，可以试试这几种互动。
 
-克隆仓库：
+- **单击或拖动**　单击会随机触发一个动作。把她拖到屏幕左右边缘，她会靠墙休息；拖到屏幕底部的 Dock 附近，她会坐下。拖离后，她会站起来。
+- **选择移动方式**　在「桌宠设置 → 移动模式」中选择原地待机、跟随鼠标或自由漫游。跟随时，她会转向鼠标所在的一侧，走近后停下。
+- **调整大小和动作**　窗口宽度有 220、300、380、460 pt 四档。「手动测试」可以预览阅读、记笔记等动作，选「恢复自动」后重新跟随 Agent。
 
-```bash
-git clone https://github.com/coldmint9/grok-wallpaper.git
-cd grok-wallpaper
-```
+## 壁纸模式
 
-视频文件通过 [GitHub Releases](https://github.com/coldmint9/grok-wallpaper/releases) 分发。下载 `office_2k_v1.wallpaperpack.zip`，在仓库根目录解压：
+壁纸铺在桌面图标下方，点击和拖动会落到原来的文件或窗口上。应用只在菜单栏显示。打开「切换动作状态」就能预览角色动作，无需先连接 Agent。
 
-```bash
-unzip -o ~/Downloads/office_2k_v1.wallpaperpack.zip -d packs
-```
+| 白天 · 自然光 | 深夜 · 室内暖光 |
+| :---: | :---: |
+| [![白天，阳光穿过办公室落地窗](docs/assets/showcase-idle-day.jpg)](docs/assets/showcase-idle-day.jpg) | [![夜晚，窗外城市变暗，暖光照亮人物和桌面](docs/assets/showcase-idle-night.jpg)](docs/assets/showcase-idle-night.jpg) |
 
-然后一键编译、打包并启动：
+**经典 2K** 使用 2560 × 1440 视频，包含唤醒、待机、倾听、思考、搜索、加载、工作、写作和庆祝九种状态。默认 24 fps，预先生成对应视频后可在菜单栏切换到 30、60 或 120 fps。
 
-```bash
-bash scripts/build-app.sh
-```
+**分层模式** 把房间、窗景和透明人物分开绘制。人物使用 1248 × 1664、24 fps 的透明视频。切换天气时，正在进行的打字动作可以继续。勾选「透明角色图层」启用分层，取消勾选即可回到经典模式。桌宠开关独立于这两种壁纸。
 
-生成的应用位于 `release/AgentLiveWallpaper.app`。
+## 天气系统
 
-可选：使用 FFmpeg 预渲染高帧率视频，完成后在菜单栏选择对应帧率：
+想在白天看一场雷雨，又不想让屋里变暗？把「昼夜天际线」固定为白天，「窗外天气」选雷阵雨，再把「室内灯光」调成暖光。之后只改天气，时间和灯光设置都会保留。
 
-```bash
-bash scripts/bake-fps.sh 60
-bash scripts/bake-fps.sh 120
-```
+| 晴天 · 流云和阳光 | 多云 · 云层变厚 | 晴夜 · 星空 |
+| :---: | :---: | :---: |
+| ![晴天，白云掠过蓝天](docs/assets/window-sunny.jpg) | ![多云，云层遮住阳光](docs/assets/window-cloudy.jpg) | ![晴夜，星光映在城市上空](docs/assets/window-clear-night.jpg) |
+| **下雨 · 斜雨和水滴** | **雷雨 · 闪电照亮窗外** | **下雪 · 远近两层雪花** |
+| ![雨丝斜落在落地窗外](docs/assets/window-rainy.jpg) | ![雷雨中，冷光照亮玻璃和房间](docs/assets/window-thunderstorm.jpg) | ![大小不同的雪花飘过窗外](docs/assets/window-snowy.jpg) |
 
-### 三个独立的环境变量
+开发版用 Metal 把云、雨雪和星光限制在窗玻璃范围内。雨滴沿着玻璃往下滑，雷雨时闪电会短暂照亮室内。晴夜由「深夜」和「晴天」组合得到。
 
-| 参数 | 可选值 | 控制内容 |
-| --- | --- | --- |
-| `sky_mode` | `auto`, `dawn`, `day`, `sunset`, `night` | 时间与窗外天际线；`auto` 跟随 Mac 本地时间 |
-| `weather` | `auto`, `sunny`, `cloudy`, `rainy`, `thunderstorm`, `snowy` | 窗外天气与粒子，包括雨滴、雷阵雨和雪；`auto` 跟随当地实时天气 |
-| `interior_lighting` | `auto`, `natural`, `warm_lamps`, `dim_focus`, `off` | 室内光线：自动、自然光、暖色台灯、暗调专注光、关闭室内光照效果 |
+**自动模式** 会按 Mac 本地时间切换天色。天气服务通过 GeoJS 按 IP 估算大致位置并缓存，约每 30 分钟向 [Open-Meteo](https://open-meteo.com/) 查询一次天气。网络不可用时会保留上次的天气，也可以从菜单手动选择。
 
-任意组合都有效，修改其中一个不会改变另外两个。例如白天雷阵雨时打开暖色台灯：
+## 安装与启动
 
-```json
-{"sky_mode": "day", "weather": "thunderstorm", "interior_lighting": "warm_lamps"}
-```
-
-将上述 JSON 传给 `wallpaper_set_environment`，或发送到 `POST /environment`。可以只传任意一个或几个参数，未传的参数保持不变。实时天气来自 [Open-Meteo](https://open-meteo.com/)。
-
-### 室内光照与人物高光
-
-播放器通过 Metal 驱动的 Core Image 内核处理每个视频帧。内核根据相邻像素的亮度差估算表面方向，用 `lighting/lights_on_add.png` 控制局部暖光，用 `lighting/lights_off_mul.png` 压暗关灯后的灯罩。深色像素不叠加灯光，窗边轮廓光随画面细节和闪电变化。这是一种基于画面的近似计算。
-
-有 Metal 设备和完整视频包时，在仓库根目录运行 `swift run AgentLiveWallpaper --lighting-proof` 可用 `idle.mp4` 第 2 秒的画面重新生成 `docs/preview-weather.jpg`。程序会打印设备名称。没有 Metal 时，播放器保留原视频，预览命令报错退出。
-
-### 用一张图自定义场景
-
-1. 按下方说明连接 MCP 服务。
-2. 将 `plugin/skills/create-wallpaper-pack/` 复制到 Agent 的技能目录，或直接让 Agent 阅读 [SKILL.md](plugin/skills/create-wallpaper-pack/SKILL.md)。
-3. 向 Agent 发送一张角色图和一句话，例如：“把这个角色放进一个有落地窗的赛博书房，做成动态壁纸。”
-
-Agent 会使用自己的生图和生视频工具生成双锚点图、四套窗外景色、窗户遮罩和九条视频，最后调用 `wallpaper_install_pack` 安装并切换壁纸。壁纸应用本身不需要模型 API Key。
-
-## English
-
-AgentLiveWallpaper turns your desktop into a scene that follows your AI agent's work. The wallpaper sits below desktop icons and passes mouse clicks through. It has no Dock icon; every control lives in the macOS menu bar.
-
-- **Native and lightweight**: Swift + AppKit with VideoToolbox hardware decoding and GPU compositing, targeting less than 2% CPU usage. Actual usage depends on the device and settings. Playback pauses when the display sleeps or a fullscreen app covers the desktop.
-- **Nine agent states**: `waking`, `idle`, `listening`, `thinking`, `searching`, `loading`, `working`, `writing`, and `celebrate`. The default clips are 2560×1440 at 24 fps, with dual-player crossfades.
-- **24–120 fps**: Choose 24, 30, 60, or 120 fps from the menu bar. Higher frame rates require pre-rendered interpolated clips.
-- **Independent environment controls**: Combine time of day, weather, and interior lighting freely.
-- **Local music**: Play individual audio files or folders on repeat and adjust the volume.
-- **Custom scenes from one image**: An MCP server and a reusable skill let an agent with image and video generation tools create a complete wallpaper.
-
-### Install and build
-
-Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`).
-
-Clone the repository:
+以下步骤适用于公开的经典 2K 版。准备一台运行 macOS 13 或更高版本的 Apple Silicon Mac，安装 Xcode Command Line Tools（`xcode-select --install`）。先将 [office_2k_v1.wallpaperpack.zip](https://github.com/coldmint9/grok-wallpaper/releases/download/v0.1.0/office_2k_v1.wallpaperpack.zip) 下载到「下载」目录，再运行以下命令。
 
 ```bash
 git clone https://github.com/coldmint9/grok-wallpaper.git
 cd grok-wallpaper
-```
-
-Download `office_2k_v1.wallpaperpack.zip` from [GitHub Releases](https://github.com/coldmint9/grok-wallpaper/releases) and extract it from the repository root:
-
-```bash
 unzip -o ~/Downloads/office_2k_v1.wallpaperpack.zip -d packs
-```
-
-Build, bundle, and launch with one command:
-
-```bash
 bash scripts/build-app.sh
 ```
 
-The app is created at `release/AgentLiveWallpaper.app`. To pre-render higher frame rates, install FFmpeg and run `bash scripts/bake-fps.sh 60` or `bash scripts/bake-fps.sh 120`, then select that frame rate in the menu bar.
+脚本会构建并启动 `release/AgentLiveWallpaper.app`。点击屏幕顶部菜单栏的电视图标，可切换动作、暂停壁纸、调节环境或导入本地背景音乐。
 
-### Three independent environment controls
+## 接入 Agent
 
-| Parameter | Values | Controls |
+应用运行后，本地接口监听 `127.0.0.1:4789`。先查询状态，再试着让角色开始工作、切换到雨夜，最后发出完成事件。
+
+```bash
+base=http://127.0.0.1:4789
+curl --noproxy '*' -s "$base/status"
+
+curl --noproxy '*' -s "$base/event" -H 'Content-Type: application/json' \
+  -d '{"state":"working","agent":"my-agent"}'
+
+curl --noproxy '*' -s "$base/environment" -H 'Content-Type: application/json' \
+  -d '{"sky_mode":"night","weather":"rainy","interior_lighting":"warm_lamps"}'
+
+curl --noproxy '*' -s "$base/event" -H 'Content-Type: application/json' \
+  -d '{"state":"celebrate","agent":"my-agent"}'
+```
+
+<details>
+<summary>环境参数与恢复自动模式</summary>
+
+`POST /environment` 可以只传一个字段，其余设置保持不变。
+
+| 菜单 | 参数 | 可选值 |
 | --- | --- | --- |
-| `sky_mode` | `auto`, `dawn`, `day`, `sunset`, `night` | Time of day and exterior skyline; `auto` follows the Mac's local time |
-| `weather` | `auto`, `sunny`, `cloudy`, `rainy`, `thunderstorm`, `snowy` | Exterior weather and particles, including glass raindrops, thunderstorms, and snow; `auto` follows live local weather |
-| `interior_lighting` | `auto`, `natural`, `warm_lamps`, `dim_focus`, `off` | Interior lighting: automatic, natural, warm lamps, dim focused light, or no interior lighting effects |
+| 昼夜天际线 | `sky_mode` | `auto`, `dawn`, `day`, `sunset`, `night`, `off` |
+| 窗外天气 | `weather` | `auto`, `sunny`, `cloudy`, `rainy`, `thunderstorm`, `snowy` |
+| 室内灯光 | `interior_lighting` | `auto`, `natural`, `warm_lamps`, `dim_focus`, `off` |
 
-Every combination is valid. Changing one axis does not change the others. For example, this combination shows a daytime thunderstorm with warm interior lamps:
-
-```json
-{"sky_mode": "day", "weather": "thunderstorm", "interior_lighting": "warm_lamps"}
+```bash
+curl --noproxy '*' -s http://127.0.0.1:4789/environment \
+  -H 'Content-Type: application/json' \
+  -d '{"sky_mode":"auto","weather":"auto","interior_lighting":"auto"}'
 ```
 
-Pass any non-empty subset of these parameters to `wallpaper_set_environment` or `POST /environment`. Omitted parameters remain unchanged. Live weather is provided by [Open-Meteo](https://open-meteo.com/).
+</details>
 
-### Interior and character lighting
+<details>
+<summary>MCP、自定义素材与开发版联动</summary>
 
-A Metal-backed Core Image kernel estimates surface direction from neighboring video pixels. It uses `lighting/lights_on_add.png` to localize warm reflections and `lighting/lights_off_mul.png` to dim the lamp shades. A luminance threshold protects deep shadows. The rim response follows frame detail and the lightning pulse.
-
-With a Metal device and the complete pack installed, run `swift run AgentLiveWallpaper --lighting-proof` from the repository root to regenerate `docs/preview-weather.jpg` from the two-second mark of `idle.mp4`. The command prints the device name. Without Metal, playback uses the original video and the proof command exits with an error.
-
-### Create a scene from one image
-
-Connect the MCP server as described below. Install `plugin/skills/create-wallpaper-pack/` into your agent's skills directory, or ask the agent to read [SKILL.md](plugin/skills/create-wallpaper-pack/SKILL.md). Then send one character image and a short scene description. The agent uses its own generation tools to create two anchor images, four exterior views, a window mask, and nine videos, and installs the result with `wallpaper_install_pack`. The wallpaper app does not need a model API key.
-
-## Architecture / 架构
-
-```mermaid
-flowchart LR
-    Agent["AI Agent / Grok Bot"] -->|stdio MCP| MCP["MCP server"]
-    Agent -->|HTTP| Bridge["Local HTTP bridge<br/>127.0.0.1:4789"]
-    MCP --> Bridge
-    Bridge --> Player["State machine<br/>Dual AVPlayer + VideoToolbox"]
-    Bridge --> Sky["sky_mode<br/>Exterior sky"]
-    Bridge --> Weather["weather<br/>Weather particles"]
-    Bridge --> Interior["interior_lighting<br/>Interior lighting"]
-    Bridge --> Music["Local BGM"]
-    Player --> Shader["Core Image / Metal"]
-    Shader --> Desktop["Desktop window<br/>Menu bar only"]
-    Sky --> Shader
-    Weather --> Shader
-    Interior --> Shader
-```
-
-The kernel clips sky and precipitation to the window glass and controls interior illumination independently.
-
-## MCP setup / MCP 配置
-
-Requires Node.js 18 or later. The server uses only the Node.js standard library; no `npm install` is needed. Start AgentLiveWallpaper first.
-
-复制 [plugin/mcp.json](plugin/mcp.json) 中的配置到 Cursor 的 `.cursor/mcp.json`。Claude Desktop 或其他不支持 `\${workspaceFolder}` 的客户端，请将路径替换为脚本的绝对路径。Grok Bot 或其他远程 Agent 需要连接到运行在这台 Mac 上的 MCP 服务。
-
-Copy the configuration in [plugin/mcp.json](plugin/mcp.json) into Cursor's `.cursor/mcp.json`. For Claude Desktop and clients that do not expand `\${workspaceFolder}`, replace the path with an absolute path. A remote Grok Bot or other agent must connect to an MCP server running on the same Mac as the wallpaper app.
+安装 Node.js 18 或更高版本，启动壁纸应用，再将 [plugin/mcp.json](plugin/mcp.json) 中的配置合并到客户端。若客户端不支持工作区变量，请将 `args` 改为本机脚本的绝对路径。
 
 ```json
 {
@@ -179,50 +113,39 @@ Copy the configuration in [plugin/mcp.json](plugin/mcp.json) into Cursor's `.cur
     "agent-live-wallpaper": {
       "command": "node",
       "args": ["/absolute/path/to/grok-wallpaper/plugin/mcp-server/index.mjs"],
-      "env": {
-        "AGENT_WALLPAPER_URL": "http://127.0.0.1:4789"
-      }
+      "env": { "AGENT_WALLPAPER_URL": "http://127.0.0.1:4789" }
     }
   }
 }
 ```
 
-| MCP tool | Local HTTP endpoint | Request body |
-| --- | --- | --- |
-| `wallpaper_set_state` | `POST /event` | `{"state":"working","agent":"my-agent"}` |
-| `wallpaper_set_environment` | `POST /environment` | Any subset of `sky_mode`, `weather`, `interior_lighting` |
-| `wallpaper_list_packs` | `GET /packs` | None; falls back to local directories if the app is unavailable |
-| `wallpaper_install_pack` | `POST /packs/activate` | `{"slug":"cyber_study","path":"/Users/.../Library/Application Support/AgentLiveWallpaper/packs/cyber_study"}` |
-| `wallpaper_control_bgm` | `POST /bgm` | `{"action":"play"}`; actions: `play`, `pause`, `next`, `set_volume` (with `volume`: 0–1), `load` (with `path`) |
+经典版提供切换动作、设置环境、列出和安装壁纸包、控制音乐五个工具。要制作自己的场景，把一张角色图和场景描述交给支持图片和视频生成的 Agent，让它按 [自定义壁纸指南](plugin/skills/create-wallpaper-pack/SKILL.md) 制作素材包。
 
-五个 MCP 工具均已接入应用的本地 HTTP 服务。服务仅监听 `127.0.0.1:4789`，接受本机原生客户端的请求。
+开发版将 MCP 工具扩展到 11 个，新增状态查询、桌宠控制、模式切换、壁纸开关、动作音效开关和素材包校验。具体接口和素材目录见开发版随附的 `docs/USAGE.md`。
 
-All five MCP tools are connected to the app's local HTTP service. The service listens only on `127.0.0.1:4789` and accepts requests from local native clients.
+- 通过 `GET /pet` 查询桌宠，向 `POST /pet` 发送 `{"enabled":true,"movementMode":"follow"}` 开启跟随，再向 `POST /wallpaper` 发送 `{"enabled":false}` 只保留桌宠。
+- 通过 `plugin/hooks/push-state.sh` 将 Claude Code 或 Codex 的提交消息、调用工具和本轮结束事件映射为 `thinking`、`working` 和 `celebrate`。本轮结束不一定代表任务成功。
+- 开启「自动监听本地 Grok Bot」后，应用根据本地目录的修改时间推测活动，不读取会话内容。需要准确区分工作和完成时，可直接发送 `POST /event`。
+- 可选的 `plugin/x-pet-bridge/` 扩展把 x.com 上的点赞、收藏、发帖、输入及滚动事件发到本机 `POST /x-interaction`。
 
-Send an agent event directly:
+</details>
 
-```bash
-curl -X POST http://127.0.0.1:4789/event \\
-  -H "Content-Type: application/json" \\
-  -d '{"state":"thinking","agent":"my-agent"}'
-```
+## English
 
-Run the MCP smoke test:
+**Grok Wallpaper is a native macOS menu bar app that mirrors your AI agent’s activity.** When the agent starts working, the character types. A completion event triggers a short celebration.
 
-```bash
-node plugin/mcp-server/smoke-test.mjs
-```
+- **[Desktop pet](#桌宠模式)** floats above other windows, even with the live wallpaper off. Click for a random action, drag the character to the Dock to sit, or choose follow, roam or stay. The animations above come from the actual transparent clips.
+- **[Live wallpaper](#壁纸模式)** sits behind desktop icons and lets clicks pass through. Classic mode plays nine 2K clips. The layered preview renders the room, character and view separately so the weather can change mid-action.
+- **[Weather and lighting](#天气系统)** work independently. Try a rainy night with warm lamps, or let the app follow local time and weather. The weather service estimates location by IP and checks Open-Meteo about every 30 minutes.
 
-## Releases / 发布
+**Availability.** The [v0.1.0 download](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0) contains the classic 2K pack. The desktop pet, layered animation and updated window effects shown above are development previews.
 
-Create the default wallpaper archive for a GitHub Release:
+On Apple Silicon with macOS 13 or later, install Xcode Command Line Tools and download the pack to `~/Downloads`. Run the [build commands](#安装与启动), then use the menu bar TV icon or the [local HTTP API](#接入-agent). For MCP, install Node.js 18+ and adapt [plugin/mcp.json](plugin/mcp.json) to your local checkout.
 
-```bash
-bash scripts/package-release-pack.sh
-```
+## 致谢与许可 · Credits and license
 
-This writes `dist/office_2k_v1.wallpaperpack.zip`. Keep generated videos out of Git and attach the archive to a release.
+庆祝 Grok 4.8 诞生。项目代码由 Grok Bot 编写，原始角色和场景素材由 Grok 生成。
 
-## License / 许可证
+The project celebrates Grok 4.8, with code by Grok Bot and original character and scene assets by Grok.
 
 [MIT](LICENSE) © 2026 coldmint9. The software license does not automatically grant rights to third-party characters, images, or music. Make sure you have permission to distribute any custom assets you share.
