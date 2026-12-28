@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "agent-live-wallpaper": {
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/plugin/mcp-server/index.mjs"
+      ],
+      "env": {
+        "AGENT_WALLPAPER_URL": "http://127.0.0.1:4789"
+      }
+    }
+  }
+}

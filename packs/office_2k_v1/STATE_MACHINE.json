@@ -1,0 +1,153 @@
+{
+  "name": "GrokBot Office 2K Live Wallpaper",
+  "version": "2.0.0",
+  "character": "office_latex_agent_v1",
+  "aspect_ratio": "16:9",
+  "resolution": [
+    2560,
+    1440
+  ],
+  "clip_duration_s": 6.04,
+  "fps": 24,
+  "seamless": {
+    "method": "crossfade_0.5s_or_cut_on_hub_pose",
+    "hub_pose_idle": "neutral/hub_idle.png",
+    "hub_pose_work": "neutral/hub_work.png",
+    "fade_in_out_s": 0.25,
+    "recommended_crossfade_s": 0.5
+  },
+  "states": {
+    "waking": {
+      "file": "clips/waking.mp4",
+      "grokbot_state": "waking",
+      "description": "从困倦到清醒，拉伸后回到键盘准备",
+      "loopable": false,
+      "transitions_to": [
+        "idle",
+        "listening",
+        "working"
+      ]
+    },
+    "idle": {
+      "file": "clips/idle.mp4",
+      "grokbot_state": "idle",
+      "description": "空闲等待，轻呼吸微晃",
+      "loopable": true,
+      "transitions_to": [
+        "listening",
+        "thinking",
+        "working",
+        "loading",
+        "poweringDown"
+      ]
+    },
+    "listening": {
+      "file": "clips/listening.mp4",
+      "grokbot_state": "listening",
+      "description": "倾听用户，侧头点头",
+      "loopable": true,
+      "transitions_to": [
+        "thinking",
+        "idle",
+        "working",
+        "searching"
+      ]
+    },
+    "thinking": {
+      "file": "clips/thinking.mp4",
+      "grokbot_state": "thinking",
+      "description": "思考中，托腮盯屏",
+      "loopable": true,
+      "transitions_to": [
+        "searching",
+        "working",
+        "writing",
+        "idle"
+      ]
+    },
+    "searching": {
+      "file": "clips/searching.mp4",
+      "grokbot_state": "searching",
+      "description": "搜索滚动鼠标扫视屏幕",
+      "loopable": true,
+      "transitions_to": [
+        "loading",
+        "thinking",
+        "working",
+        "writing"
+      ]
+    },
+    "loading": {
+      "file": "clips/loading.mp4",
+      "grokbot_state": "loading",
+      "description": "等待工具/结果返回",
+      "loopable": true,
+      "transitions_to": [
+        "working",
+        "thinking",
+        "writing",
+        "searching"
+      ]
+    },
+    "working": {
+      "file": "clips/working.mp4",
+      "grokbot_state": "working",
+      "description": "敲键盘工作主循环",
+      "loopable": true,
+      "transitions_to": [
+        "writing",
+        "searching",
+        "loading",
+        "thinking",
+        "celebrate",
+        "idle"
+      ]
+    },
+    "writing": {
+      "file": "clips/writing.mp4",
+      "grokbot_state": "writing",
+      "description": "专注写作打字",
+      "loopable": true,
+      "transitions_to": [
+        "working",
+        "thinking",
+        "celebrate",
+        "idle"
+      ]
+    },
+    "celebrate": {
+      "file": "clips/celebrate.mp4",
+      "grokbot_state": "celebrate",
+      "description": "任务完成欢呼",
+      "loopable": false,
+      "transitions_to": [
+        "idle",
+        "working"
+      ]
+    }
+  },
+  "default_flow": [
+    "waking",
+    "idle",
+    "listening",
+    "thinking",
+    "searching",
+    "loading",
+    "working",
+    "writing",
+    "celebrate",
+    "idle"
+  ],
+  "bot_integration": {
+    "on_user_message": "listening",
+    "on_model_start": "thinking",
+    "on_tool_call": "searching",
+    "on_tool_wait": "loading",
+    "on_tool_run": "working",
+    "on_compose_reply": "writing",
+    "on_done": "celebrate",
+    "on_idle_timeout": "idle",
+    "on_session_start": "waking"
+  },
+  "demo": "../../artifacts/office-2k-wallpaper-preview.mp4"
+}

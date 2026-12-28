@@ -1,0 +1,62 @@
+{
+  "id": "office_2k_v1",
+  "name": "GrokBot 2K 全景办公室动态壁纸",
+  "version": "1.2.0",
+  "resolution": [
+    2560,
+    1440
+  ],
+  "aspectRatio": "16:9",
+  "nativeFps": 24,
+  "supportedFpsOptions": [
+    24,
+    30,
+    60,
+    120
+  ],
+  "stateMachine": "STATE_MACHINE.json",
+  "defaultState": "idle",
+  "clipsDir": "clips",
+  "skiesDir": "skies",
+  "windowGlassMask": "masks/window_glass_mask.png",
+  "lightingDir": "lighting",
+  "lightsOnMap": "lighting/lights_on_add.png",
+  "lightsOffMap": "lighting/lights_off_mul.png",
+  "states": [
+    "waking",
+    "idle",
+    "listening",
+    "thinking",
+    "searching",
+    "loading",
+    "working",
+    "writing",
+    "celebrate"
+  ],
+  "circadianLightingSupported": true,
+  "layeredWindowSkySupported": true,
+  "prebakedRaytracedLighting": true,
+  "weatherEffectsSupported": true,
+  "independentAxes": [
+    "sky_mode",
+    "weather",
+    "interior_lighting"
+  ],
+  "supportedWeatherConditions": [
+    "sunny",
+    "cloudy",
+    "rainy",
+    "thunderstorm",
+    "snowy"
+  ],
+  "supportedInteriorLightingModes": [
+    "auto",
+    "natural",
+    "warm_lamps",
+    "dim_focus",
+    "off"
+  ],
+  "characterLightingMask": "masks/character_lighting_mask.png",
+  "characterRimMask": "masks/character_rim_mask.png",
+  "characterRelightingSupported": true
+}

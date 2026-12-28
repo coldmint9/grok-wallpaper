@@ -1,0 +1,48 @@
+# Swift and app builds
+.build/
+.swiftpm/
+dist/
+release/
+*.app/
+DerivedData/
+
+# macOS and editors
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+
+# Node and Python
+node_modules/
+npm-debug.log*
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Temporary render scripts and guides
+artifacts/
+artifacts/*.py
+artifacts/outpaint-guide.png
+artifacts/seam-zoom-check.png
+artifacts/badge-*.png
+artifacts/macos-chrome-1080p.png
+artifacts/center-feather-mask-*.png
+artifacts/office-2k-backdrop-aligned.png
+
+# Video assets are distributed through GitHub Releases
+packs/*/clips/*.mp4
+packs/*/clips_*fps/
+*.wallpaperpack.zip
+
+# Intermediate lighting reference images; runtime lightmaps are tracked
+packs/*/lighting/*_ref.jpg
+!packs/*/lighting/lights_on_add.png
+!packs/*/lighting/lights_off_mul.png
