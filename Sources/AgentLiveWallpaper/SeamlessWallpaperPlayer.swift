@@ -16,6 +16,7 @@ final class SeamlessWallpaperPlayer {
 
     private var activeIsA = true
     private var packDirectory: URL?
+    private var lighting: OfficeLighting?
     private var config: StateMachineConfig?
 
     private(set) var currentState: String = "idle"
@@ -73,7 +74,7 @@ final class SeamlessWallpaperPlayer {
         CATransaction.commit()
     }
 
-    func loadPack(at directory: URL) throws {
+    func loadPack(at directory: URL, lighting controller: CircadianLightingController) throws {
         let smURL = directory.appendingPathComponent("STATE_MACHINE.json")
         let data = try Data(contentsOf: smURL)
         let decoded = try JSONDecoder().decode(StateMachineConfig.self, from: data)
@@ -94,6 +95,8 @@ final class SeamlessWallpaperPlayer {
         layerA.removeAllAnimations()
         layerB.removeAllAnimations()
 
+        controller.configurePack(directory: directory)
+        lighting = controller.renderer
         self.packDirectory = directory
         self.config = decoded
         playImmediately(state: initialState, agent: nil)
@@ -181,6 +184,13 @@ final class SeamlessWallpaperPlayer {
         guard let url = clipURL(for: state) else { return nil }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let item = AVPlayerItem(asset: asset)
+        if let lighting {
+            item.videoComposition = AVVideoComposition(asset: asset) { request in
+                let frame = request.sourceImage
+                let output = lighting.render(frame) ?? frame
+                request.finish(with: output, context: lighting.context)
+            }
+        }
         // Tight forward buffer keeps memory ~40-60MB even at 2K
         item.preferredForwardBufferDuration = 1.5
         return item

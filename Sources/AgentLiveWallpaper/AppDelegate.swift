@@ -144,8 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyPack(at url: URL, slug: String? = nil) throws {
-        try player.loadPack(at: url)
-        circadian.configurePack(directory: url)
+        try player.loadPack(at: url, lighting: circadian)
         activePackURL = url
         activePackSlug = slug ?? url.lastPathComponent
         UserDefaults.standard.set(url.path, forKey: "last_pack_path")

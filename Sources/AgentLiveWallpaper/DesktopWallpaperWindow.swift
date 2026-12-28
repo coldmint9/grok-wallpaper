@@ -58,7 +58,7 @@ final class DesktopWallpaperWindowController {
         rootLayer.backgroundColor = NSColor.black.cgColor
         rootLayer.addSublayer(player.containerLayer)
         player.layout(bounds: rootLayer.bounds)
-        circadian.attach(to: rootLayer)
+        circadian.startUpdating()
 
         win.contentView = rootView
         win.orderFront(nil)
@@ -83,6 +83,5 @@ final class DesktopWallpaperWindowController {
         win.setFrame(frame, display: true)
         rootView.frame = NSRect(origin: .zero, size: frame.size)
         player.layout(bounds: rootLayer.bounds)
-        circadian.layoutSublayers()
     }
 }

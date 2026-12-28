@@ -68,14 +68,11 @@ bash scripts/bake-fps.sh 120
 
 将上述 JSON 传给 `wallpaper_set_environment`，或发送到 `POST /environment`。可以只传任意一个或几个参数，未传的参数保持不变。实时天气来自 [Open-Meteo](https://open-meteo.com/)。
 
-### 预烘焙室内光照与人物光照
+### 室内光照与人物高光
 
-默认壁纸包包含两张与场景对齐的预烘焙光照贴图：
+播放器通过 Metal 驱动的 Core Image 内核处理每个视频帧。内核根据相邻像素的亮度差估算表面方向，用 `lighting/lights_on_add.png` 控制局部暖光，用 `lighting/lights_off_mul.png` 压暗关灯后的灯罩。深色像素不叠加灯光，窗边轮廓光随画面细节和闪电变化。这是一种基于画面的近似计算。
 
-- `lighting/lights_on_add.png`：开灯时的暖色灯光、反射和漫反射，使用 Screen 混合。
-- `lighting/lights_off_mul.png`：关灯时的环境阴影，使用 Multiply 混合。
-
-这两张贴图由同一机位生成的开灯和关灯参考图提取，并非基于三维场景的物理光线追踪。人物区域使用平滑的低频光照，减少人物移动时的残影。运行时还会根据时间、天气和室内灯光，独立调整人物的明暗、色温和轮廓光；雷阵雨时，人物轮廓光会与闪电同步。
+有 Metal 设备和完整视频包时，在仓库根目录运行 `swift run AgentLiveWallpaper --lighting-proof` 可用 `idle.mp4` 第 2 秒的画面重新生成 `docs/preview-weather.jpg`。程序会打印设备名称。没有 Metal 时，播放器保留原视频，预览命令报错退出。
 
 ### 用一张图自定义场景
 
@@ -137,14 +134,11 @@ Every combination is valid. Changing one axis does not change the others. For ex
 
 Pass any non-empty subset of these parameters to `wallpaper_set_environment` or `POST /environment`. Omitted parameters remain unchanged. Live weather is provided by [Open-Meteo](https://open-meteo.com/).
 
-### Pre-baked interior and character lighting
+### Interior and character lighting
 
-The default pack includes two lightmaps aligned to the scene:
+A Metal-backed Core Image kernel estimates surface direction from neighboring video pixels. It uses `lighting/lights_on_add.png` to localize warm reflections and `lighting/lights_off_mul.png` to dim the lamp shades. A luminance threshold protects deep shadows. The rim response follows frame detail and the lightning pulse.
 
-- `lighting/lights_on_add.png`: warm lamp light, reflections, and bounce light when the lights are on, composited with screen blending.
-- `lighting/lights_off_mul.png`: ambient shading when the lights are off, composited with multiply blending.
-
-These maps are derived from generated lights-on and lights-off reference images of the same scene; they are not the output of a 3D ray tracer. A smooth, low-frequency lighting field covers the character to reduce ghosting during movement. At runtime, the app also adjusts the character's exposure, color, and rim light according to the time of day, weather, and interior lighting. During thunderstorms, the character's rim flash is synchronized with lightning.
+With a Metal device and the complete pack installed, run `swift run AgentLiveWallpaper --lighting-proof` from the repository root to regenerate `docs/preview-weather.jpg` from the two-second mark of `idle.mp4`. The command prints the device name. Without Metal, playback uses the original video and the proof command exits with an error.
 
 ### Create a scene from one image
 
@@ -162,13 +156,14 @@ flowchart LR
     Bridge --> Weather["weather<br/>Weather particles"]
     Bridge --> Interior["interior_lighting<br/>Interior lighting"]
     Bridge --> Music["Local BGM"]
-    Player --> Desktop["Desktop window<br/>Menu bar only"]
-    Sky --> Desktop
-    Weather --> Desktop
-    Interior --> Desktop
+    Player --> Shader["Core Image / Metal"]
+    Shader --> Desktop["Desktop window<br/>Menu bar only"]
+    Sky --> Shader
+    Weather --> Shader
+    Interior --> Shader
 ```
 
-The sky and weather layers are clipped to the window glass. Interior lighting is a separate layer, so it can be adjusted without changing the exterior.
+The kernel clips sky and precipitation to the window glass and controls interior illumination independently.
 
 ## MCP setup / MCP 配置
 
