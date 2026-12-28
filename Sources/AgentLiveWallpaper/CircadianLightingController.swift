@@ -83,8 +83,8 @@ final class CircadianLightingController {
         }
     }
 
-    func configurePack(directory: URL) {
-        renderer = OfficeLighting(directory: directory)
+    func configurePack(renderer: OfficeLighting?) {
+        self.renderer = renderer
         updateLighting()
     }
 
@@ -155,8 +155,12 @@ final class CircadianLightingController {
     }
 
     private func updateLighting() {
+        if let renderer { applyScene(to: renderer) }
+    }
+
+    func applyScene(to renderer: OfficeLighting) {
         let w = skyWeights(for: currentSolarHour())
-        renderer?.setScene(mode: mode, weights: [w.dawn,w.day,w.sunset,w.night],
+        renderer.setScene(mode: mode, weights: [w.dawn,w.day,w.sunset,w.night],
                            weather: weather, interior: resolvedInteriorMode())
     }
 

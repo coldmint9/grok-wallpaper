@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let pet = DesktopPetController()
+    private let watcher = GrokBotActivityWatcher()
     private let player = SeamlessWallpaperPlayer()
     private let circadian = CircadianLightingController()
     private let weatherService = WeatherService()
@@ -17,7 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Pure menu-bar accessory: zero Dock icon, zero Cmd+Tab entry
         NSApp.setActivationPolicy(.accessory)
 
-        windowController = DesktopWallpaperWindowController(player: player, circadian: circadian)
         powerManager = PowerManager(player: player)
 
         weatherService.onWeatherUpdated = { [weak self] condition in
@@ -25,7 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.menuBar?.rebuildMenu()
         }
         circadian.setWeather(weatherService.effectiveCondition)
-        weatherService.start()
 
         if let defaultPack = resolveDefaultPackURL() {
             loadPack(at: defaultPack)
@@ -40,15 +40,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 weatherService: weatherService,
                 powerManager: powerManager,
                 bgm: bgm,
+                watcher: watcher,
+                pet: pet,
+                onWallpaper: { [weak self] enabled in try self?.setWallpaper(enabled) },
                 onLoadCustomPack: { [weak self] url in
                     self?.loadPack(at: url)
                 }
             )
         }
 
+        pet.restoreIfEnabled()
+        watcher.onState = { [weak self] state in
+            guard let self else { return }
+            self.pet.receive(state)
+            let target = state == "celebrate" && !self.player.availableStates().contains(state) ? "idle" : state
+            self.player.transition(to: target, agent: target == "idle" ? nil : "grok-bot")
+        }
+        watcher.start()
+
         server.onEvent = { [weak self] payload in
             await MainActor.run {
-                self?.player.handleAgentEvent(payload)
+                guard let self else { return nil }
+                let state = self.player.handleAgentEvent(payload)
+                let petState = self.pet.receive(payload, resolved: state)
+                if state != nil && state != "stretch" { self.watcher.manualOverride() }
+                return state ?? petState
+            }
+        }
+        server.onXInteraction = { [weak self] event in
+            await MainActor.run { self?.pet.receiveXInteraction(event) }
+        }
+        server.onPet = { [weak self] command in
+            try await MainActor.run {
+                guard let self else { throw ControlError("app_unavailable", status: "503 Service Unavailable") }
+                if let command { try self.pet.apply(command) }
+                return self.pet.status
             }
         }
         server.onEnvironmentUpdate = { [weak self] payload in
@@ -84,6 +110,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return self.currentStatusSnapshot()
             }
         }
+        server.onWallpaper = { [weak self] enabled in
+            try await MainActor.run {
+                guard let self else { throw ControlError("app_unavailable") }
+                try self.setWallpaper(enabled)
+                return self.currentStatusSnapshot()
+            }
+        }
+        server.onAudio = { [weak self] enabled in
+            try await MainActor.run {
+                guard let self else { throw ControlError("app_unavailable") }
+                self.player.audioEnabled = enabled
+                self.menuBar?.rebuildMenu()
+                return self.currentStatusSnapshot()
+            }
+        }
+        server.onMode = { [weak self] enabled in
+            try await MainActor.run {
+                guard let self, let menuBar = self.menuBar else {
+                    throw ControlError("app_unavailable", status: "503 Service Unavailable")
+                }
+                try menuBar.setLayered(enabled)
+                return self.currentStatusSnapshot()
+            }
+        }
+        server.onSnapshot = { [weak self] in
+            try await MainActor.run {
+                guard let layer = self?.player.character else { throw ControlError("No character layer") }
+                return try layer.snapshot()
+            }
+        }
         server.onStatusQuery = { [weak self] in
             await MainActor.run {
                 self?.currentStatusSnapshot() ?? ["ok": true]
@@ -115,13 +171,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         server.start()
     }
 
+    private func showWallpaperIfReady() {
+        guard player.enabled, activePackURL != nil, windowController == nil else { return }
+        windowController = DesktopWallpaperWindowController(player: player)
+        circadian.startUpdating()
+        weatherService.start()
+        bgm.enabled = true
+    }
+
+    private func setWallpaper(_ enabled: Bool) throws {
+        guard player.enabled != enabled else { return }
+        if !enabled {
+            windowController?.hide()
+            windowController = nil
+            bgm.enabled = false
+            weatherService.stop()
+            circadian.stop()
+        }
+        try player.setEnabled(enabled, lighting: circadian)
+        powerManager?.updateAvailability()
+        showWallpaperIfReady()
+        menuBar?.rebuildMenu()
+    }
+
     private func currentStatusSnapshot() -> [String: Any] {
         [
             "ok": true,
             "app": "AgentLiveWallpaper",
             "state": player.currentState,
             "agent": player.currentAgent ?? "",
-            "fps": player.fpsOption.rawValue,
+            "wallpaper_enabled": player.enabled,
+            "wallpaper_visible": windowController?.isVisible ?? false,
+            "layered": player.layered,
+            "classic_available": player.classicAvailable,
+            "characterRect": player.characterRect.map {
+                ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] as Any
+            } ?? NSNull(),
+            "layered_active": player.character != nil,
+            "audio_enabled": player.audioEnabled,
+            "audio_playing": player.character?.audioPlaying ?? false,
+            "playback": player.character?.status ?? [:],
+            "pet": pet.status,
+            "fps": player.layered ? 24 : player.fpsOption.rawValue,
             "sky_mode": circadian.mode.rawValue,
             "sky_phase": circadian.currentPhaseDescription(),
             "weather_mode": weatherService.mode.storageValue,
@@ -136,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pet.stop()
+        watcher.stop()
         server.stop()
         weatherService.stop()
         circadian.stop()
@@ -147,6 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try player.loadPack(at: url, lighting: circadian)
         activePackURL = url
         activePackSlug = slug ?? url.lastPathComponent
+        if player.layered && UserDefaults.standard.object(forKey: SeamlessWallpaperPlayer.modeKey) == nil {
+            UserDefaults.standard.set(true, forKey: SeamlessWallpaperPlayer.modeKey)
+        }
+        showWallpaperIfReady()
         UserDefaults.standard.set(url.path, forKey: "last_pack_path")
         UserDefaults.standard.set(activePackSlug, forKey: "last_pack_slug")
         menuBar?.rebuildMenu()
@@ -164,8 +261,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fm = FileManager.default
         var candidates: [URL] = []
 
+        // The first native upgrade selects the new office even from an older saved pack.
+        let office = "packs/office_2k_v1"
+        let local = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(office)
+        let native = [Bundle.main.resourceURL?.appendingPathComponent(office), local]
+            .compactMap { $0 }.first { fm.fileExists(atPath: DeskPose.stretch.movie($0).path) }
+        if UserDefaults.standard.object(forKey: SeamlessWallpaperPlayer.modeKey) == nil, let native {
+            return native
+        }
         if let savedPath = UserDefaults.standard.string(forKey: "last_pack_path") {
-            candidates.append(URL(fileURLWithPath: savedPath))
+            let saved = URL(fileURLWithPath: savedPath)
+            let manifest = try? JSONDecoder().decode(PackManifest.self, from: Data(contentsOf: saved.appendingPathComponent("pack.json")))
+            if saved.lastPathComponent == "office_2k_v1", manifest?.id == "office_2k_v1",
+               let bundled = native,
+               fm.fileExists(atPath: bundled.appendingPathComponent("layered/room_clean_2k.jpg").path) {
+                candidates.append(bundled)
+            }
+            candidates.append(saved)
         }
         if let resURL = Bundle.main.resourceURL {
             candidates.append(resURL.appendingPathComponent("packs/office_2k_v1"))
@@ -265,6 +377,7 @@ extension AppDelegate {
             for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 guard fileType(entry) == .typeDirectory else { continue }
                 let dir = canonicalURL(entry)
+                if WallpaperAssets.isPet(dir) { continue }
                 var item: [String: Any] = [
                     "slug": entry.lastPathComponent,
                     "path": dir.path,
@@ -286,10 +399,14 @@ extension AppDelegate {
                     item["id"] = manifest.id
                     item["name"] = manifest.name
                     item["version"] = manifest.version
-                    let complete = !machine.states.isEmpty && machine.states.values.allSatisfy { state in
-                        (try? requirePackFile(dir, state.file)) != nil
+                    _ = try manifest.layered?.resolved()
+                    let classic = WallpaperAssets.hasClassic(dir, machine)
+                    if !classic {
+                        guard !WallpaperAssets.containsMP4(dir) else { throw ControlError("Incomplete classic clips") }
+                        try WallpaperAssets.checkLayers(dir)
                     }
-                    item["complete"] = complete
+                    item["complete"] = machine.states["idle"] != nil
+                    item["classic"] = classic
                 } catch {
                     item["error"] = error.localizedDescription
                 }
@@ -350,7 +467,7 @@ extension AppDelegate {
         )
         let requiredStrings = [
             manifest.id, manifest.name, manifest.version, manifest.aspectRatio,
-            manifest.stateMachine, manifest.defaultState, manifest.clipsDir
+            manifest.stateMachine, manifest.defaultState
         ]
         guard requiredStrings.allSatisfy({ !$0.isEmpty }),
               manifest.resolution.count == 2,
@@ -358,7 +475,10 @@ extension AppDelegate {
               manifest.nativeFps > 0 else {
             throw ControlError("Invalid pack.json metadata.")
         }
-        guard manifest.stateMachine == "STATE_MACHINE.json", manifest.clipsDir == "clips" else {
+        let hasLayers = fm.fileExists(atPath: root.appendingPathComponent("layered").path)
+        let classic = !hasLayers || WallpaperAssets.containsMP4(root)
+        guard !WallpaperAssets.isPet(root), manifest.stateMachine == "STATE_MACHINE.json",
+              manifest.clipsDir == "clips" || (!classic && manifest.clipsDir == nil) else {
             throw ControlError("Pack must use STATE_MACHINE.json and clips/.")
         }
         let states = Set(manifest.states)
@@ -367,16 +487,21 @@ extension AppDelegate {
               states.contains("idle"), states.contains(manifest.defaultState) else {
             throw ControlError("Pack states are invalid or do not match STATE_MACHINE.json.")
         }
-        for state in machine.states.values {
-            guard state.file.hasPrefix("clips/"), state.file.hasSuffix(".mp4") else {
-                throw ControlError("State must reference clips/*.mp4: \(state.file)")
+        _ = try manifest.layered?.resolved()
+        if hasLayers {
+            try WallpaperAssets.checkLayers(root)
+            for pose in DeskPose.allCases { try requirePackFile(root, "layered/" + pose.clip + ".mov") }
+        }
+        for state in machine.states.values where classic {
+            guard let file = state.file, file.hasPrefix("clips/"), file.hasSuffix(".mp4") else {
+                throw ControlError("State must reference clips/*.mp4")
             }
-            try requirePackFile(root, state.file)
-            let handle = try FileHandle(forReadingFrom: root.appendingPathComponent(state.file))
+            try requirePackFile(root, file)
+            let handle = try FileHandle(forReadingFrom: root.appendingPathComponent(file))
             defer { try? handle.close() }
             let header = try handle.read(upToCount: 12) ?? Data()
             guard header.count == 12, String(data: Data(header.dropFirst(4).prefix(4)), encoding: .ascii) == "ftyp" else {
-                throw ControlError("Not an MP4 file: \(state.file)")
+                throw ControlError("Not an MP4 file: \(file)")
             }
         }
 
@@ -385,12 +510,12 @@ extension AppDelegate {
             (raw["weatherEffectsSupported"] as? Bool) == true ||
             fm.fileExists(atPath: root.appendingPathComponent("skies").path) ||
             fm.fileExists(atPath: root.appendingPathComponent("masks/window_glass_mask.png").path)
-        var images: [String] = []
-        if layered {
-            images += ["masks/window_glass_mask.png"]
+        var images = hasLayers ? WallpaperAssets.maps : []
+        if layered && (classic || fm.fileExists(atPath: root.appendingPathComponent("skies").path)) {
+            if classic { images += ["masks/window_glass_mask.png"] }
             images += ["dawn", "day", "sunset", "night"].map { "skies/sky_\($0).jpg" }
         }
-        if (raw["prebakedRaytracedLighting"] as? Bool) == true {
+        if classic && (raw["prebakedRaytracedLighting"] as? Bool) == true {
             images += ["lighting/lights_on_add.png", "lighting/lights_off_mul.png"]
         }
         for relative in images {

@@ -10,6 +10,8 @@ final class PowerManager {
     private var workspaceObservers: [NSObjectProtocol] = []
 
     private var userManuallyPaused = false
+    private var sleeping = false
+    private var inactive = false
     private var systemPaused = false
 
     var pauseOnFullscreen: Bool = true {
@@ -28,7 +30,18 @@ final class PowerManager {
             self.pauseOnFullscreen = UserDefaults.standard.bool(forKey: "pause_on_fullscreen")
         }
         setupWorkspaceObservers()
-        startOcclusionMonitor()
+        updateAvailability()
+    }
+
+    func updateAvailability() {
+        occlusionTimer?.invalidate()
+        occlusionTimer = nil
+        systemPaused = false
+        if player.enabled {
+            startOcclusionMonitor()
+            checkFullscreenOcclusion()
+        }
+        reconcilePlayback()
     }
 
     deinit {
@@ -51,25 +64,25 @@ final class PowerManager {
 
         let sleepObs = nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.systemPaused = true
+                self?.sleeping = true
                 self?.reconcilePlayback()
             }
         }
         let wakeObs = nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.systemPaused = false
+                self?.sleeping = false
                 self?.reconcilePlayback()
             }
         }
         let resignObs = nc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.systemPaused = true
+                self?.inactive = true
                 self?.reconcilePlayback()
             }
         }
         let activeObs = nc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                self?.systemPaused = false
+                self?.inactive = false
                 self?.reconcilePlayback()
             }
         }
@@ -85,7 +98,7 @@ final class PowerManager {
     }
 
     private func checkFullscreenOcclusion() {
-        guard pauseOnFullscreen else { return }
+        guard player.enabled, pauseOnFullscreen else { return }
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let screenArea = screen.frame.width * screen.frame.height
         guard screenArea > 0 else { return }
@@ -123,7 +136,7 @@ final class PowerManager {
     }
 
     private func reconcilePlayback() {
-        if userManuallyPaused || systemPaused {
+        if !player.enabled || userManuallyPaused || sleeping || inactive || systemPaused {
             player.pause()
         } else {
             player.resume()

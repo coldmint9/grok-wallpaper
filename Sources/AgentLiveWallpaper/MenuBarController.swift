@@ -3,16 +3,20 @@ import UniformTypeIdentifiers
 
 /// Clean macOS menu-bar tray controller (LSUIElement = true, zero Dock icon).
 @MainActor
-final class MenuBarController: NSObject {
+final class MenuBarController: NSObject, NSMenuDelegate, NSOpenSavePanelDelegate {
     private let statusItem: NSStatusItem
     private let player: SeamlessWallpaperPlayer
     private let circadian: CircadianLightingController
     private let weatherService: WeatherService
     private let powerManager: PowerManager
+    private let pet: DesktopPetController
+    private let watcher: GrokBotActivityWatcher
     private let bgm: BGMPlayer
+    private let onWallpaper: (Bool) throws -> Void
     private let onLoadCustomPack: (URL) -> Void
 
     private let menu = NSMenu()
+    private var stateSubmenu = NSMenu()
     private let statusHeaderItem = NSMenuItem(title: "状态: idle", action: nil, keyEquivalent: "")
     private let envHeaderItem = NSMenuItem(title: "环境: 自动", action: nil, keyEquivalent: "")
     private let pauseToggleItem = NSMenuItem(title: "暂停壁纸", action: #selector(toggleWallpaperPause), keyEquivalent: "p")
@@ -24,6 +28,9 @@ final class MenuBarController: NSObject {
         weatherService: WeatherService,
         powerManager: PowerManager,
         bgm: BGMPlayer,
+        watcher: GrokBotActivityWatcher,
+        pet: DesktopPetController,
+        onWallpaper: @escaping (Bool) throws -> Void,
         onLoadCustomPack: @escaping (URL) -> Void
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -31,10 +38,14 @@ final class MenuBarController: NSObject {
         self.circadian = circadian
         self.weatherService = weatherService
         self.powerManager = powerManager
+        self.watcher = watcher
+        self.pet = pet
         self.bgm = bgm
+        self.onWallpaper = onWallpaper
         self.onLoadCustomPack = onLoadCustomPack
         super.init()
 
+        pet.onMenuChange = { [weak self] in self?.rebuildMenu() }
         configureStatusButton()
         rebuildMenu()
 
@@ -58,7 +69,15 @@ final class MenuBarController: NSObject {
             button.image?.isTemplate = true
             button.toolTip = "AgentLiveWallpaper · 监听 127.0.0.1:4789"
         }
+        menu.delegate = self
         statusItem.menu = menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { rebuildMenu() }
+
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        guard url.hasDirectoryPath else { return false }
+        return !WallpaperAssets.isPet(url)
     }
 
     func rebuildMenu() {
@@ -70,8 +89,15 @@ final class MenuBarController: NSObject {
         menu.addItem(envHeaderItem)
         menu.addItem(.separator())
 
+        let title = player.enabled ? "关闭动态壁纸 / Live Wallpaper" : "开启动态壁纸 / Live Wallpaper"
+        let wallpaper = menu.addItem(withTitle: title, action: #selector(toggleWallpaper), keyEquivalent: "")
+        wallpaper.target = self
+        wallpaper.state = player.enabled ? .on : .off
+        pet.addItems(to: menu)
+        menu.addItem(.separator())
+
         // 1. State Preview Submenu
-        let stateSubmenu = NSMenu()
+        stateSubmenu = NSMenu()
         for state in player.availableStates() {
             let title = "\(state)  (\(player.stateDescription(state)))"
             let item = NSMenuItem(title: title, action: #selector(selectState(_:)), keyEquivalent: "")
@@ -82,7 +108,20 @@ final class MenuBarController: NSObject {
         }
         let stateRoot = NSMenuItem(title: "切换动作状态", action: nil, keyEquivalent: "")
         stateRoot.submenu = stateSubmenu
-        menu.addItem(stateRoot)
+        if player.enabled { menu.addItem(stateRoot) }
+        if player.layeredAvailable {
+            let toggle = NSMenuItem(title: "透明角色图层（关闭使用经典版）", action: #selector(toggleLayer), keyEquivalent: "")
+            toggle.target = self
+            toggle.state = !player.layered ? .off : .on
+            if player.classicAvailable { menu.addItem(toggle) }
+            let audio = menu.addItem(withTitle: "分层动作音效（打字、欢呼）", action: #selector(toggleAudio), keyEquivalent: "")
+            audio.target = self
+            audio.state = player.audioEnabled ? .on : .off
+        }
+        let watchItem = NSMenuItem(title: "自动监听本地 Grok Bot", action: #selector(toggleWatcher), keyEquivalent: "")
+        watchItem.target = self
+        watchItem.state = watcher.isEnabled ? .on : .off
+        menu.addItem(watchItem)
 
         // 2. FPS Selector Submenu (24 - 120 fps)
         let fpsSubmenu = NSMenu()
@@ -95,7 +134,7 @@ final class MenuBarController: NSObject {
         }
         let fpsRoot = NSMenuItem(title: "帧率调节 (\(player.fpsOption.rawValue) fps)", action: nil, keyEquivalent: "")
         fpsRoot.submenu = fpsSubmenu
-        menu.addItem(fpsRoot)
+        if !player.layered { menu.addItem(fpsRoot) }
 
         menu.addItem(.separator())
 
@@ -193,7 +232,7 @@ final class MenuBarController: NSObject {
 
         let bgmRoot = NSMenuItem(title: bgm.isPlaying ? "背景音乐 · 播放中" : "背景音乐", action: nil, keyEquivalent: "")
         bgmRoot.submenu = bgmSubmenu
-        menu.addItem(bgmRoot)
+        if player.enabled { menu.addItem(bgmRoot) }
 
         menu.addItem(.separator())
 
@@ -204,7 +243,7 @@ final class MenuBarController: NSObject {
 
         pauseToggleItem.target = self
         pauseToggleItem.title = powerManager.isUserPaused ? "恢复动态壁纸" : "暂停动态壁纸"
-        menu.addItem(pauseToggleItem)
+        if player.enabled { menu.addItem(pauseToggleItem) }
 
         let loadPackItem = NSMenuItem(title: "加载自定义壁纸包...", action: #selector(loadCustomPack), keyEquivalent: "")
         loadPackItem.target = self
@@ -220,6 +259,9 @@ final class MenuBarController: NSObject {
     }
 
     private func refreshDynamicItems() {
+        for item in stateSubmenu.items {
+            item.state = (item.representedObject as? String) == player.currentState ? .on : .off
+        }
         let agentSuffix = player.currentAgent.map { " · \($0)" } ?? ""
         statusHeaderItem.title = "动作: \(player.currentState)\(agentSuffix) · :4789"
         envHeaderItem.title = "\(circadian.currentPhaseDescription()) · \(weatherService.effectiveCondition.shortLabel) · \(circadian.resolvedInteriorMode().shortLabel)"
@@ -229,9 +271,39 @@ final class MenuBarController: NSObject {
 
     // MARK: - Actions
 
+    @objc private func toggleWallpaper() {
+        do { try onWallpaper(!player.enabled) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func toggleAudio() {
+        player.audioEnabled.toggle()
+        rebuildMenu()
+    }
+
+    @objc private func toggleWatcher() {
+        watcher.isEnabled.toggle()
+        rebuildMenu()
+    }
+
+    func setLayered(_ enabled: Bool) throws {
+        guard enabled != player.layered else { return }
+        guard player.layeredAvailable else { throw ControlError("layered_unavailable") }
+        guard enabled || player.classicAvailable else { throw ControlError("classic_unavailable: layered-only pack") }
+        try player.toggleLayer(lighting: circadian)
+        rebuildMenu()
+    }
+
+    @objc private func toggleLayer() {
+        do {
+            try setLayered(!player.layered)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func selectState(_ sender: NSMenuItem) {
         guard let state = sender.representedObject as? String else { return }
-        player.transition(to: state, agent: "手动预览", immediateCrossfade: true)
+        watcher.manualOverride()
+        player.transition(to: state, agent: "手动预览")
         rebuildMenu()
     }
 
@@ -287,6 +359,7 @@ final class MenuBarController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.title = "选择背景音乐文件夹"
+        panel.delegate = self
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -314,6 +387,7 @@ final class MenuBarController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.title = "选择包含 STATE_MACHINE.json 的壁纸包文件夹"
+        panel.delegate = self
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false

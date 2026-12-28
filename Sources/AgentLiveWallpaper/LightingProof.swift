@@ -55,3 +55,35 @@ func lightingProof(framePath: String?) throws {
     guard CGImageDestinationFinalize(dest) else { throw ControlError("Cannot encode proof") }
     try (data as Data).write(to: root.appendingPathComponent("docs/preview-weather.jpg"), options: .atomic)
 }
+
+/// Headless proof. Never constructs NSApplication, opens a window or touches preferences.
+func layeredProof() throws {
+    let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    let base = root.appendingPathComponent("packs/office_2k_v1")
+    let bundled = root.appendingPathComponent("release/AgentLiveWallpaper.app/Contents/Resources/packs/office_2k_v1")
+    let pack = FileManager.default.fileExists(atPath: DeskPose.idle.movie(base).path) ? base : bundled
+    let output = root.appendingPathComponent("artifacts")
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    guard let renderer = OfficeLighting(directory: pack, layered: true) else {
+        throw ControlError("Layered proof needs Metal and a complete office pack")
+    }
+    let scenes: [(CircadianMode, WeatherCondition, InteriorLightingMode, DeskPose?)] = [
+        (.day, .sunny, .natural, .idle),
+        (.night, .thunderstorm, .warmLamps, .working),
+        (.night, .rainy, .off, .thinking),
+        (.day, .cloudy, .natural, .stretch),
+        (.sunset, .sunny, .natural, .celebrate),
+        (.day, .sunny, .natural, nil)
+    ]
+    for (sky, weather, lighting, pose) in scenes {
+        try autoreleasepool {
+            renderer.setScene(mode: sky, weights: [], weather: weather, interior: lighting)
+            let frame = try pose?.still(pack, index: pose == .celebrate ? 84 : 48)
+            guard let image = renderer.composite(frame, elapsed: 2.18) else { throw ControlError("Composition failed") }
+            let file = "layered-\(sky.rawValue)-\(weather.rawValue)-\(lighting.rawValue)-\(pose?.rawValue ?? "hidden").png"
+            try renderer.context.writePNGRepresentation(of: image, to: output.appendingPathComponent(file),
+                                                        format: .RGBA8, colorSpace: OfficeLighting.space)
+            print(file, image.extent)
+        }
+    }
+}

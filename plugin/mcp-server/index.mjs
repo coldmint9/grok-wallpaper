@@ -6,16 +6,19 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { validateNative } from "./native-media.mjs";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const STATES = ["waking", "idle", "listening", "thinking", "searching", "loading", "working", "writing", "celebrate"];
+const STATES = ["waking", "idle", "listening", "thinking", "searching", "loading", "working", "writing", "celebrate", "stretch", "error"];
 const TIMES = ["auto", "dawn", "day", "sunset", "night"];
 const INTERIOR = ["auto", "natural", "warm_lamps", "dim_focus", "off"];
 const WEATHER = ["auto", "sunny", "cloudy", "rainy", "thunderstorm", "snowy"];
 const SKIES = ["dawn", "day", "sunset", "night"].map(t => "skies/sky_" + t + ".jpg");
 const MASK = "masks/window_glass_mask.png";
 const AUDIO = new Set([".mp3", ".m4a", ".wav", ".flac", ".aac", ".aiff"]);
+const DESK_CLIPS = ["desk_idle_loop", "desk_typing_focused", "desk_thinking_crossed", "desk_stretch", "desk_done_cheer"];
+const PET_CLIPS = ["idle", "walk_cycle", "crouch", "thinking", "working", "speaking", "celebrating"];
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -123,13 +126,39 @@ async function probe(file) {
   }
 }
 
+async function hasMP4(root) {
+  const dir = path.join(root, "clips");
+  return await exists(dir) && (await fs.readdir(dir)).some(name => /\.mp4$/i.test(name));
+}
+
+function validatePlacement(layered) {
+  if (layered === undefined) return;
+  assert(isObject(layered), "pack.json.layered must be an object.");
+  const { characterRect, placement } = layered;
+  if (characterRect === undefined && placement === undefined) return;
+  assert(characterRect === undefined || placement === undefined, "Choose characterRect or placement.");
+  const p = characterRect ?? placement;
+  const unit = n => Number.isFinite(n) && n >= 0 && n <= 1;
+  assert(isObject(p) && unit(p.x) && unit(p.y), "Placement requires normalized x and y.");
+  if (p.width !== undefined || p.height !== undefined) {
+    assert(p.scale === undefined && unit(p.width) && unit(p.height) && p.width > 0 && p.height > 0 &&
+      p.x + p.width <= 1 && p.y + p.height <= 1, "Invalid normalized character rectangle.");
+  } else if (p.scale !== undefined) {
+    assert(Number.isFinite(p.scale) && p.scale > 0 && p.scale <= 4, "Placement scale must be in (0, 4].");
+  }
+}
+
 async function validatePack(directory) {
   const root = await fs.realpath(expand(directory));
   assert((await fs.stat(root)).isDirectory(), "pack_dir must be a directory.");
   await checkTree(root);
   const pack = await jsonFile(root, "pack.json");
   const machine = await jsonFile(root, "STATE_MACHINE.json");
-  for (const key of ["id", "name", "version", "aspectRatio", "stateMachine", "defaultState", "clipsDir"]) {
+  assert(pack.type !== "desktop_pet", "Select desktop_pet validation for pet packs.");
+  const hasCharacterLayers = await exists(path.join(root, "layered"));
+  const classic = !hasCharacterLayers || await hasMP4(root);
+  validatePlacement(pack.layered);
+  for (const key of ["id", "name", "version", "aspectRatio", "stateMachine", "defaultState"]) {
     assert(typeof pack[key] === "string" && pack[key].length > 0, "pack.json." + key + " must be a non-empty string.");
   }
   assert(Array.isArray(pack.resolution) && pack.resolution.length === 2 &&
@@ -137,7 +166,7 @@ async function validatePack(directory) {
   assert(Number.isInteger(pack.nativeFps) && pack.nativeFps > 0, "pack.json.nativeFps must be a positive integer.");
   assert(Array.isArray(pack.supportedFpsOptions) && pack.supportedFpsOptions.every(Number.isInteger), "pack.json.supportedFpsOptions must be an integer array.");
   assert(pack.stateMachine === "STATE_MACHINE.json", "The app requires stateMachine to be STATE_MACHINE.json.");
-  assert(pack.clipsDir === "clips", "clipsDir must be clips.");
+  assert((!classic && pack.clipsDir === undefined) || pack.clipsDir === "clips", "clipsDir must be clips.");
   assert(Array.isArray(pack.states) && pack.states.length > 0 &&
     pack.states.every(s => typeof s === "string") &&
     new Set(pack.states).size === pack.states.length, "pack.json.states must be a non-empty array of unique state names.");
@@ -169,9 +198,9 @@ async function validatePack(directory) {
   const referenced = new Set();
   for (const name of names) {
     const state = machine.states[name];
-    assert(isObject(state) && typeof state.file === "string" && typeof state.loopable === "boolean",
+    assert(isObject(state) && (!classic || typeof state.file === "string") && typeof state.loopable === "boolean",
       "State " + name + " requires file and loopable.");
-    assert(state.file.startsWith("clips/") && state.file.endsWith(".mp4"), "State " + name + " must reference clips/*.mp4.");
+    if (classic) assert(state.file.startsWith("clips/") && state.file.endsWith(".mp4"), "State " + name + " must reference clips/*.mp4.");
     for (const key of ["description", "grokbot_state"]) {
       if (state[key] !== undefined) assert(typeof state[key] === "string", name + "." + key + " must be a string.");
     }
@@ -180,7 +209,8 @@ async function validatePack(directory) {
     assert(Array.isArray(state.transitions_to) && state.transitions_to.every(s => typeof s === "string"),
         "State " + name + " transitions_to must be an array of strings.");
     }
-    referenced.add(state.file);
+    if (classic) referenced.add(state.file);
+    else assert(state.file === undefined || typeof state.file === "string", "Invalid state file.");
   }
 
   const warnings = [];
@@ -202,10 +232,10 @@ async function validatePack(directory) {
     }));
   }
 
-  const layered = pack.layeredWindowSkySupported === true || pack.weatherEffectsSupported === true ||
-    await exists(path.join(root, "skies")) || await exists(path.join(root, MASK));
+  const layered = await exists(path.join(root, "skies")) || (classic &&
+    (pack.layeredWindowSkySupported === true || pack.weatherEffectsSupported === true || await exists(path.join(root, MASK))));
   if (layered) {
-    for (const relative of [...SKIES, MASK]) {
+    for (const relative of classic ? [...SKIES, MASK] : SKIES) {
       const file = await localFile(root, relative);
       const h = await header(file);
       if (relative === MASK) {
@@ -218,8 +248,101 @@ async function validatePack(directory) {
         relative + " resolution does not match pack.json.");
     }
   }
-  if (ffprobeAvailable === false) warnings.push("ffprobe is not installed; only file signatures were checked. Install FFmpeg for full media validation.");
+  const items = [];
+  const add = async (relative, kind, resolution) => {
+    const file = await localFile(root, relative);
+    items.push({ path: file, relative, kind, resolution });
+  };
+  for (const relative of videos) await add(relative, "video", pack.resolution);
+  if (layered) {
+    for (const relative of SKIES) await add(relative, "image", pack.resolution);
+    if (classic) await add(MASK, "mask", pack.resolution);
+  }
+
+  if (hasCharacterLayers) {
+    const layerDir = path.join(root, "layered");
+    assert((await fs.stat(layerDir)).isDirectory(), "layered must be a directory.");
+    await add("layered/room_clean_2k.jpg", "image", pack.resolution);
+    await add("layered/window_glass_mask_layered.png", "mask", pack.resolution);
+    await add("layered/layered_lights_on_add.png", "image", pack.resolution);
+    await add("layered/layered_lights_off_mul.png", "image", pack.resolution);
+    for (const name of DESK_CLIPS) await add("layered/" + name + ".mov", "alpha");
+    for (const name of await fs.readdir(layerDir)) {
+      if (name.toLowerCase().endsWith(".mov") && !DESK_CLIPS.includes(name.slice(0, -4))) {
+        await add("layered/" + name, "alpha");
+      }
+    }
+    for (const name of ["typing_loop.m4a", "cheer_clap.m4a"]) {
+      const relative = "layered/audio/" + name;
+      if (await exists(path.join(root, relative))) await add(relative, "audio");
+    }
+  }
+
+  const checked = new Set(items.map(i => i.relative));
+  async function collectImages(dir) {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await collectImages(full);
+      else if (/\.(png|jpe?g)$/i.test(entry.name)) {
+        const relative = path.relative(root, full).split(path.sep).join("/");
+        if (!checked.has(relative)) {
+          const aligned = relative.startsWith("lighting/") || relative.startsWith("masks/") ||
+            (relative.startsWith("layered/") && relative.split("/").length === 2);
+          await add(relative, "image", aligned ? pack.resolution : undefined);
+          checked.add(relative);
+        }
+      }
+    }
+  }
+  await collectImages(root);
+
+  if (process.platform === "darwin") {
+    const results = await validateNative(items);
+    let characterSize;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].kind !== "alpha") continue;
+      const result = results[i];
+      const size = [result.width, result.height];
+      if (!characterSize) characterSize = size;
+      assert(size[0] === characterSize[0] && size[1] === characterSize[1],
+        items[i].relative + " dimensions differ from the other layered character videos.");
+      if (Math.abs(result.fps - 24) > 0.1) {
+        warnings.push(items[i].relative + " is " + result.fps + " fps; layered character videos should be 24 fps.");
+      }
+    }
+  } else {
+    assert(!hasCharacterLayers, "Installing layered character packs requires macOS for native alpha validation.");
+    if (ffprobeAvailable === false) warnings.push("ffprobe is not installed; only file signatures were checked. Install FFmpeg for full media validation.");
+  }
   return { root, pack, warnings };
+}
+
+async function validatePet(directory) {
+  const root = await fs.realpath(expand(directory));
+  assert((await fs.stat(root)).isDirectory(), "pack_dir must be a directory.");
+  await checkTree(root);
+  assert(process.platform === "darwin", "Desktop pet validation requires macOS.");
+  const items = [];
+  for (const name of PET_CLIPS) {
+    const relative = name + ".mov";
+    items.push({ path: await localFile(root, relative), relative, kind: "alpha" });
+  }
+  const results = await validateNative(items);
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    assert(r.width * 16 === r.height * 9, items[i].relative + " must have a 9:16 aspect ratio.");
+    assert(r.width === results[0].width && r.height === results[0].height, "Desktop pet videos must share the same dimensions.");
+  }
+  return { ok: true, valid: true, type: "desktop_pet", path: root,
+    clips: results.map((r, i) => ({ file: items[i].relative, width: r.width, height: r.height, frames: r.frames, duration: r.duration })) };
+}
+
+async function isPet(dir, slug) {
+  if (slug === "desktop_pet_v1") return true;
+  if (await exists(path.join(dir, "pack.json")) && (await jsonFile(dir, "pack.json")).type === "desktop_pet") return true;
+  const names = await fs.readdir(dir);
+  return names.some(name => /^(pet_.*|walk_cycle)\.mov$/i.test(name)) &&
+    !await hasMP4(dir) && !await exists(path.join(dir, "layered", "room_clean_2k.jpg"));
 }
 
 async function scan(root, source) {
@@ -231,10 +354,16 @@ async function scan(root, source) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const dir = path.join(root, entry.name);
     try {
+      if (await isPet(dir, entry.name)) continue;
       const pack = await jsonFile(dir, "pack.json");
       const machine = await jsonFile(dir, "STATE_MACHINE.json");
       let complete = isObject(machine.states);
-      for (const state of Object.values(machine.states || {})) {
+      validatePlacement(pack.layered);
+      if (await exists(path.join(dir, "layered"))) {
+        for (const file of ["room_clean_2k.jpg", "window_glass_mask_layered.png", "layered_lights_on_add.png",
+          "layered_lights_off_mul.png", ...DESK_CLIPS.map(name => name + ".mov")]) await localFile(dir, "layered/" + file);
+      } else if (!await hasMP4(dir)) complete = false;
+      if (await hasMP4(dir)) for (const state of Object.values(machine.states || {})) {
         try { await localFile(dir, state.file); } catch { complete = false; }
       }
       result.push({ slug: entry.name, id: pack.id, name: pack.name, version: pack.version, path: dir, source, complete });
@@ -248,7 +377,17 @@ async function scan(root, source) {
 async function listPacks() {
   try {
     const remote = await request("GET", "/packs");
-    return { source: "app", ...(isObject(remote) ? remote : { packs: remote }) };
+    const data = isObject(remote) ? remote : { packs: remote };
+    if (Array.isArray(data.packs)) {
+      const packs = [];
+      for (const item of data.packs) {
+        if (item?.type === "desktop_pet" || item?.slug === "desktop_pet_v1") continue;
+        if (typeof item?.path === "string" && await isPet(item.path, item.slug).catch(() => false)) continue;
+        packs.push(item);
+      }
+      return { source: "app", ...data, packs };
+    }
+    return { source: "app", ...data };
   } catch (e) {
     if (!e.connection && e.status !== 404) throw e;
     return {
@@ -386,7 +525,7 @@ const tools = [
     name: "wallpaper_install_pack",
     description: "Validate and install a local wallpaper pack into ~/Library/Application Support/AgentLiveWallpaper/packs/<slug>, then activate it without restarting the app. To reactivate an installed pack, pass its installed directory as pack_dir.",
     inputSchema: schema({
-      pack_dir: { type: "string", minLength: 1, description: "Directory containing pack.json, STATE_MACHINE.json, and clips/ on the Mac." },
+      pack_dir: { type: "string", minLength: 1, description: "Directory containing pack.json, STATE_MACHINE.json, and layered/ or clips/ on the Mac." },
       slug: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,63}$", description: "Unique lowercase installation name, for example cyber_study." },
       activate: { type: "boolean", default: true, description: "Activate immediately after installation." },
       overwrite: { type: "boolean", default: false, description: "Replace an existing pack with the same slug. Only use when the user wants to replace it." }
@@ -406,6 +545,72 @@ const tools = [
       volume: { type: "number", minimum: 0, maximum: 1, description: "Volume from 0 (mute) to 1; required for set_volume." }
     }, ["action"]),
     run: controlBgm
+  },
+  {
+    name: "get_status",
+    description: "Read the current wallpaper, character animation, and environment status.",
+    inputSchema: schema({}),
+    annotations: { readOnlyHint: true },
+    run: () => request("GET", "/status")
+  },
+  {
+    name: "control_pet",
+    description: "Read desktop pet status when called with no arguments, or change its visibility, size, movement, mouse interaction, or pose. click and poke trigger a random action, including crouching.",
+    inputSchema: schema({
+      pack: { type: "string", minLength: 1, description: "Switch to a slug listed by GET /pet." },
+      enabled: { type: "boolean", description: "Show or hide the desktop pet." },
+      size: { type: "string", enum: ["small", "medium", "large", "xl"], description: "small=220, medium=300, large=380, xl=460 points wide." },
+      width: { type: "number", enum: [220, 300, 380, 460], description: "Width in points. The app supports these four preset widths. Use either width or size." },
+      movementMode: { type: "string", enum: ["stay", "follow", "roam"], description: "stay: remain in place; follow: follow the mouse; roam: walk around." },
+      clickThrough: { type: "boolean", description: "Let mouse events pass through the pet." },
+      click: { type: "boolean", description: "Trigger a random click action." },
+      poke: { type: "boolean", description: "Alias for clicking the pet." },
+      state: { type: "string", enum: ["idle", "walk_cycle", "crouch", "thinking", "working", "speaking", "celebrating", "auto"], description: "Manual pose; auto restores automatic responses." },
+      direction: { type: "string", enum: ["left", "right"] },
+      resetPosition: { type: "boolean" }
+    }),
+    run: args => {
+      if (!Object.keys(args).length) return request("GET", "/pet");
+      const body = { ...args };
+      if (body.width !== undefined) {
+        assert(body.size === undefined, "Use either size or width, not both.");
+        body.size = ({ 220: "small", 300: "medium", 380: "large", 460: "xl" })[body.width];
+        delete body.width;
+      }
+      return request("POST", "/pet", body);
+    }
+  },
+  {
+    name: "set_mode",
+    description: "Switch the wallpaper between layered transparent character rendering and classic full-frame videos.",
+    inputSchema: schema({ mode: { type: "string", enum: ["layered", "classic"] } }, ["mode"]),
+    run: args => request("POST", "/mode", { layered: args.mode === "layered" })
+  },
+  {
+    name: "set_wallpaper_enabled",
+    description: "Enable or disable the live wallpaper independently of the desktop pet. Requires an app build supporting /wallpaper.",
+    inputSchema: schema({ enabled: { type: "boolean" } }, ["enabled"]),
+    run: args => request("POST", "/wallpaper", { enabled: args.enabled })
+  },
+  {
+    name: "set_audio_enabled",
+    description: "Enable or disable layered character action sounds (typing and cheering). Background music is controlled separately. Requires an app build supporting /audio.",
+    inputSchema: schema({ enabled: { type: "boolean" } }, ["enabled"]),
+    run: args => request("POST", "/audio", { enabled: args.enabled })
+  },
+  {
+    name: "wallpaper_validate_pack",
+    description: "Validate a local wallpaper pack or desktop pet pack without installing or activating it.",
+    inputSchema: schema({
+      pack_dir: { type: "string", minLength: 1 },
+      type: { type: "string", enum: ["wallpaper", "desktop_pet"], description: "Defaults to wallpaper." }
+    }, ["pack_dir"]),
+    annotations: { readOnlyHint: true },
+    run: async args => {
+      if (args.type === "desktop_pet") return validatePet(args.pack_dir);
+      const { root, pack, warnings } = await validatePack(args.pack_dir);
+      return { ok: true, valid: true, type: "wallpaper", path: root, id: pack.id, name: pack.name, warnings };
+    }
   }
 ];
 

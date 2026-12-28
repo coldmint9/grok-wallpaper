@@ -76,6 +76,7 @@ final class WeatherService {
 
     var onWeatherUpdated: ((WeatherCondition) -> Void)?
 
+    private var refreshTask: Task<Void, Never>?
     private var pollTimer: Timer?
     private let session: URLSession
     private var cachedLatLon: (lat: Double, lon: Double, city: String?)?
@@ -103,16 +104,18 @@ final class WeatherService {
     }
 
     func start() {
-        refreshNow()
-        pollTimer?.invalidate()
+        stop()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshNow()
             }
         }
+        refreshNow()
     }
 
     func stop() {
+        refreshTask?.cancel()
+        refreshTask = nil
         pollTimer?.invalidate()
         pollTimer = nil
     }
@@ -127,7 +130,9 @@ final class WeatherService {
     }
 
     func refreshNow() {
-        Task { [weak self] in
+        guard pollTimer != nil else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
             await self?.fetchLiveWeather()
         }
     }

@@ -10,15 +10,21 @@ final class OfficeLighting: @unchecked Sendable {
     static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private let kernel: CIKernel
     private let glass, on, off: CIImage
-    private let skies: [CIImage]
+    private let directory: URL
+    private var skies: [Int: CIImage] = [:]
+    private let placement: CharacterPlacement
     private let lock = NSLock()
     private var scene: [Any] = []
     private let epoch = CACurrentMediaTime()
 
-    init?(directory: URL) {
+    let room: CIImage?
+    init?(directory: URL, layered: Bool = false, placement: CharacterPlacement = .init()) {
+        self.placement = placement
+        self.directory = directory
         func read(_ path: String) -> CIImage? {
             CIImage(contentsOf: directory.appendingPathComponent(path))
         }
+        room = layered ? read("layered/room_clean_2k.jpg") : nil
         guard let shader = CIKernel(source: Self.source) else {
             NSLog("Office lighting kernel failed to compile")
             return nil
@@ -33,10 +39,21 @@ final class OfficeLighting: @unchecked Sendable {
         device = gpu
         context = CIContext(mtlDevice: gpu, options: options)
         let clear = CIImage(color: .clear)
-        glass = read("masks/window_glass_mask.png") ?? clear
-        skies = ["dawn","day","sunset","night"].map { read("skies/sky_\($0).jpg") ?? clear }
-        on = read("lighting/lights_on_add.png") ?? clear
-        off = read("lighting/lights_off_mul.png") ?? CIImage(color: .white)
+        if layered {
+            glass = read("layered/window_glass_mask_layered.png") ?? clear
+        } else {
+            let classic = "masks/window_glass_mask_classic.png"
+            if directory.lastPathComponent == "office_2k_v1",
+               FileManager.default.fileExists(atPath: directory.appendingPathComponent(classic).path),
+               let original = read(classic) {
+                glass = original
+            } else {
+                glass = read("masks/window_glass_mask.png") ?? clear
+            }
+        }
+        on = read(layered ? "layered/layered_lights_on_add.png" : "lighting/lights_on_add.png") ?? clear
+        off = read(layered ? "layered/layered_lights_off_mul.png" : "lighting/lights_off_mul.png") ?? CIImage(color: .white)
+        if layered && (room == nil || glass.extent.isInfinite || on.extent.isInfinite || off.extent.isInfinite) { return nil }
         guard !glass.extent.isInfinite || !on.extent.isInfinite else { return nil }
     }
 
@@ -67,13 +84,63 @@ final class OfficeLighting: @unchecked Sendable {
         let settings = CIVector(x: lamp, y: interior == .dimFocus ? 1 : 0,
                                 z: interior == .off ? 0 : 1, w: mode == .off ? 0 : 1)
         lock.withLock {
-            scene = [glass, on, off, skies[a], skies[b], NSNumber(value: Double(w[b])),
+            // Retain only the sky pair currently used by the circadian blend.
+            skies = skies.filter { $0.key == a || $0.key == b }
+            func sky(_ index: Int) -> CIImage {
+                if mode == .off { return CIImage(color: .clear) }
+                if let image = skies[index] { return image }
+                let name = ["dawn", "day", "sunset", "night"][index]
+                let image = CIImage(contentsOf: directory.appendingPathComponent("skies/sky_\(name).jpg"))
+                    ?? CIImage(color: .clear)
+                skies[index] = image
+                return image
+            }
+            if mode == .off { skies.removeAll() }
+            scene = [glass, on, off, sky(a), sky(b), NSNumber(value: Double(w[b])),
                      CIVector(values: w, count: 4), weatherParams, settings]
         }
     }
 
     func render(_ frame: CIImage, elapsed: Double? = nil) -> CIImage? {
+        apply(frame, snapshot: lock.withLock { scene }, elapsed: elapsed, role: 0)
+    }
+
+    // CI uses bottom-left coordinates. Keep every pose on exactly the same canvas.
+    static func placeCharacter(_ image: CIImage, placement: CharacterPlacement = .init(),
+                               roomSize: CGSize = CGSize(width: 2560, height: 1440)) -> CIImage {
+        let rect = image.extent
+        let fitted = placement.fittedRect(rect.size, in: roomSize)
+        let scale = fitted.height / rect.height
+        let origin = fitted.origin
+        // Resample premultiplied color and alpha together, before lighting.
+        return image.transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .applyingFilter("CILanczosScaleTransform", parameters: [
+                kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1.0
+            ])
+            .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+    }
+
+    func composite(_ character: CIImage?, elapsed: Double? = nil) -> CIImage? {
+        guard let room else { return nil }
         let snapshot = lock.withLock { scene }
+        let t = elapsed ?? (CACurrentMediaTime() - epoch).truncatingRemainder(dividingBy: 3600)
+        guard let background = apply(room, snapshot: snapshot, elapsed: t, role: 1) else { return nil }
+        guard let character else { return background }
+        let canvas = CIImage(color: .clear).cropped(to: room.extent)
+        let sprite = Self.placeCharacter(character, placement: placement, roomSize: room.extent.size)
+        let placed = sprite.composited(over: canvas).cropped(to: room.extent)
+        guard let lit = apply(placed, snapshot: snapshot, elapsed: t, role: 2) else { return nil }
+        // Shadow follows the moving alpha silhouette, including the chair and feet.
+        let shadow = placed.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.24)
+        ]).applyingGaussianBlur(sigma: 12).transformed(by: CGAffineTransform(translationX: 5, y: -10))
+        return lit.composited(over: shadow.composited(over: background)).cropped(to: room.extent)
+    }
+
+    private func apply(_ frame: CIImage, snapshot: [Any], elapsed: Double?, role: Int) -> CIImage? {
         guard !snapshot.isEmpty else { return nil }
         let rect = frame.extent
         let seconds = elapsed ?? (CACurrentMediaTime() - epoch).truncatingRemainder(dividingBy: 3600)
@@ -81,6 +148,7 @@ final class OfficeLighting: @unchecked Sendable {
         args.append(contentsOf: snapshot)
         args.append(CIVector(x: rect.width, y: rect.height))
         args.append(NSNumber(value: seconds))
+        args.append(NSNumber(value: role))
         if let map = snapshot.first as? CIImage, rect.size != map.extent.size {
             for index in 1...5 {
                 guard let image = args[index] as? CIImage, !image.extent.isInfinite else { continue }
@@ -98,21 +166,50 @@ final class OfficeLighting: @unchecked Sendable {
     private static let source = """
     float luma(vec3 c) { return dot(c, vec3(0.2126,0.7152,0.0722)); }
     float pool(vec2 q) { return exp(-dot(q,q)); }
+    float seedAt(vec2 cell) {
+        vec3 h = fract(cell.xyx*vec3(0.1031,0.1030,0.0973));
+        h += dot(h,h.yzx+33.33);
+        return fract((h.x+h.y)*h.z);
+    }
+    float haze(vec2 q) {
+        vec2 cell = floor(q);
+        vec2 f = fract(q);
+        f = f*f*(3.0-2.0*f);
+        return mix(mix(seedAt(cell),seedAt(cell+vec2(1.0,0.0)),f.x),
+                   mix(seedAt(cell+vec2(0.0,1.0)),seedAt(cell+vec2(1.0)),f.x),f.y);
+    }
+    float bank(vec2 q, float density) {
+        float n = 0.64*haze(q)+0.25*haze(q*2.13)+0.11*haze(q*4.71);
+        return smoothstep(0.48,0.77,n+density*0.22);
+    }
+    float flakes(vec2 q, float t, float radius) {
+        float seed = seedAt(floor(q));
+        vec2 center = vec2(0.31+0.38*seed+0.16*sin(t*1.4+seed*34.0),0.18+0.64*fract(seed*23.1));
+        return pool((fract(q)-center)*radius)*(0.35+0.65*seed);
+    }
     kernel vec4 office(sampler video, sampler glass, sampler onMap, sampler offMap,
                        sampler skyA, sampler skyB, float blend, vec4 sky, vec4 weather,
-                       vec4 settings, vec2 size, float t) {
+                       vec4 settings, vec2 size, float t, float role) {
         vec2 p = destCoord();
         vec2 uv = p/size;
         vec2 xy = vec2(uv.x,1.0-uv.y);
-        vec3 c = sample(video,samplerTransform(video,p)).rgb;
+        vec4 pixel = sample(video,samplerTransform(video,p));
+        float alpha = role > 1.5 ? clamp(pixel.a,0.0,1.0) : 1.0;
+        if (alpha <= 0.0) return vec4(0.0);
+        vec3 c = clamp(pixel.rgb/alpha,0.0,1.0);
+        if (role > 1.5) {
+            // Suppress chroma spill only on the translucent fringe.
+            c.g = min(c.g, max(c.r,c.b) + 0.015 + smoothstep(0.90,1.0,alpha));
+        }
         float y = luma(c);
         float mask = sample(glass,samplerTransform(glass,p)).a;
         // Moving dark fabric can cross the pack's static window cutout.
         float subject = 1.0-smoothstep(0.125,0.18,abs(xy.x-0.5));
-        mask *= mix(1.0,smoothstep(0.105,0.22,y),subject);
+        if (role > 1.5) mask = 0.0;
+        if (role < 0.5) mask *= mix(1.0,smoothstep(0.105,0.22,y),subject);
         float cloud = weather.x;
         float phase = mod(t,9.0);
-        float pulse = weather.w*(exp(-abs(phase-2.0)*29.0)+0.66*exp(-abs(phase-2.18)*14.0));
+        float pulse = role > 1.5 ? 0.0 : weather.w*(exp(-abs(phase-2.0)*29.0)+0.66*exp(-abs(phase-2.18)*14.0));
         vec3 result = c;
         if (settings.z > 0.0) {
             vec2 dx = vec2(2.0,0.0);
@@ -148,6 +245,10 @@ final class OfficeLighting: @unchecked Sendable {
             vec3 tungsten = vec3(1.0,0.55,0.215);
             float shine = key*(0.87+0.66*spec)+desk*(0.18+0.58*spec)+floorLight*0.55*spec;
             vec3 gain = lamps*(tungsten*(shine+fixture*spec*1.45)+onLight*(0.7+2.0*fixture));
+            if (role > 1.5) {
+                vec2 local = (p-0.5*size)/vec2(1005.0,1340.0);
+                gain += lamps*tungsten*(0.65+0.45*spec)*pool((local-vec2(0.0,0.11))*vec2(1.8,2.2));
+            }
             gain += lamps*vec3(0.52,0.22,0.055)*floorLight*spec;
             gain += vec3(1.0,0.42,0.16)*sun*(0.38*uv.x*spec+2.5*edge+0.36*floorLight);
             gain += vec3(0.40,0.77,1.0)*(edge*(0.48*settings.w+3.8*pulse)
@@ -160,18 +261,51 @@ final class OfficeLighting: @unchecked Sendable {
             vec4 outside = mix(sample(skyA,samplerTransform(skyA,p)),sample(skyB,samplerTransform(skyB,p)),blend);
             vec3 exterior = mix(c,outside.rgb,outside.a*settings.w);
             exterior = mix(exterior,vec3(0.07,0.12,0.21),cloud*0.60);
-            vec2 grid = vec2(xy.x-xy.y*0.12,xy.y-t*(1.24*weather.y+0.16*weather.z))*vec2(58.0,18.0);
-            vec2 cell = floor(grid);
-            float seed = fract(sin(dot(cell,vec2(12.9898,78.233)))*4375.5453);
-            float offset = fract(seed*31.7);
-            vec2 d = fract(grid)-vec2(0.1+0.8*seed,0.22+0.56*offset);
-            float rain = pool(d*vec2(31.0,5.7))*weather.y;
-            float snow = pool(d*vec2(13.0,13.0))*weather.z;
-            exterior += (1.0-exterior)*seed*(rain*0.56+snow*0.94);
+            // Only the masked background evaluates the moving sky.
+            if (cloud == 0.0) {
+                float diagonal = xy.x+0.38*xy.y;
+                float rays = smoothstep(0.55,1.0,0.65*sin(diagonal*48.0)+0.35*sin(diagonal*115.0));
+                exterior += (1.0-exterior)*vec3(1.0,0.87,0.60)*rays*(0.12+0.05*sin(t*0.72))*
+                            (sky.x+sky.y+sky.z);
+                if (sky.w > 0.0) {
+                    vec2 grid = xy*vec2(60.0,34.0);
+                    float star = seedAt(floor(grid));
+                    vec2 d = fract(grid)-vec2(0.2+0.6*fract(star*8.2),0.2+0.6*fract(star*31.7));
+                    exterior += (1.0-exterior)*pool(d*28.0)*step(0.72,star)*sky.w*
+                                (0.57+0.32*sin(t*1.6+star*52.0))*(1.0-smoothstep(0.27,0.55,xy.y));
+                }
+            }
+            float farCloud = bank((xy-vec2(t*0.006,0.0))*vec2(7.0,14.0),cloud);
+            float nearCloud = bank((xy-vec2(t*0.015,0.0))*vec2(11.0,23.0)+13.0,cloud);
+            vec3 tint = mix(vec3(1.0),vec3(1.0,0.68,0.35),sky.x+sky.z);
+            tint = mix(tint,vec3(0.21,0.29,0.43),sky.w);
+            tint = mix(tint,vec3(0.10,0.15,0.24),cloud*0.85);
+            float opacity = (0.34+0.52*cloud)*(1.0-smoothstep(0.37,0.78,xy.y));
+            exterior = mix(exterior,tint*0.85,farCloud*opacity);
+            exterior = mix(exterior,tint,nearCloud*opacity);
+            if (weather.y > 0.0) {
+                vec2 rain = vec2(xy.x-xy.y*0.12,xy.y-t*1.24)*vec2(86.0,21.0);
+                float seed = seedAt(floor(rain));
+                vec2 d = fract(rain)-vec2(0.12+0.76*seed,0.5);
+                float streak = pool(d*vec2(23.0,4.6))*seed;
+                vec2 pane = xy*vec2(36.0,16.0);
+                float speed = 0.12+0.32*seedAt(vec2(floor(pane.x),1.0));
+                pane.y -= t*speed;
+                float bead = seedAt(floor(pane));
+                vec2 drop = fract(pane)-vec2(0.18+0.64*bead,0.24+0.52*fract(bead*19.1));
+                drop *= vec2(20.0,17.0);
+                exterior *= 1.0-0.28*pool(drop);
+                exterior += (1.0-exterior)*(0.58*streak+0.72*pool((drop+vec2(0.34,0.45))*1.6));
+            }
+            if (weather.z > 0.0) {
+                float back = flakes((xy-vec2(t*0.013,t*0.067))*vec2(54.0,30.0),t,16.0);
+                float front = flakes((xy-vec2(t*0.03,t*0.14))*vec2(30.0,17.0),t,10.0);
+                exterior += (1.0-exterior)*(0.65*back+front);
+            }
             exterior += (1.0-exterior)*vec3(0.52,0.76,1.0)*pulse*(0.11+0.65*pool((xy-vec2(0.81,0.16))*3.5));
             result = mix(result,exterior,mask);
         }
-        return vec4(result,1.0);
+        return vec4(result*alpha,alpha);
     }
     """
 }

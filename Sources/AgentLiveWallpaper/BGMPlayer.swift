@@ -4,6 +4,9 @@ import AVFoundation
 /// Native AVAudioPlayer background music playlist controller with UserDefaults persistence.
 @MainActor
 final class BGMPlayer: NSObject, AVAudioPlayerDelegate {
+    var enabled = false {
+        didSet { if !enabled { stop() } }
+    }
     private var audioPlayer: AVAudioPlayer?
     private(set) var playlist: [URL] = []
     private(set) var currentIndex: Int = 0
@@ -59,7 +62,7 @@ final class BGMPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func togglePlayPause() {
-        guard !playlist.isEmpty else { return }
+        guard enabled, !playlist.isEmpty else { return }
         if isPlaying {
             audioPlayer?.pause()
             isPlaying = false
@@ -73,7 +76,7 @@ final class BGMPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func nextTrack() {
-        guard !playlist.isEmpty else { return }
+        guard enabled, !playlist.isEmpty else { return }
         currentIndex = (currentIndex + 1) % playlist.count
         playCurrent()
     }
@@ -86,7 +89,7 @@ final class BGMPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     private func playCurrent() {
-        guard !playlist.isEmpty else { return }
+        guard enabled, !playlist.isEmpty else { return }
         let url = playlist[currentIndex]
         do {
             let player = try AVAudioPlayer(contentsOf: url)
@@ -128,6 +131,7 @@ final class BGMPlayer: NSObject, AVAudioPlayerDelegate {
 // MARK: - MCP music control
 extension BGMPlayer {
     func control(_ payload: BGMControlPayload) throws -> [String: Any] {
+        guard enabled else { throw ControlError("wallpaper_disabled") }
         let action = payload.action
         guard ["play", "pause", "next", "set_volume", "load"].contains(action) else {
             throw ControlError("Unknown BGM action: " + action, status: "400 Bad Request")

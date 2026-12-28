@@ -1,6 +1,14 @@
 import Foundation
 import Network
 
+struct XInteractionPayload: Decodable { let event: String }
+
+struct EnabledPayload: Decodable { let enabled: Bool }
+
+struct ModePayload: Decodable {
+    let layered: Bool
+}
+
 struct EnvironmentUpdatePayload: Codable {
     let sky_mode: String?
     let weather: String?
@@ -37,8 +45,14 @@ final class AgentEventServer {
     private let queue = DispatchQueue(label: "agent.live.wallpaper.http", qos: .utility)
     private let maxRequestBytes = 1_048_576
 
+    var onXInteraction: ((String) async -> Void)?
+    var onPet: ((PetCommand?) async throws -> [String: Any])?
     var onEvent: ((AgentEventPayload) async -> String?)?
     var onEnvironmentUpdate: ((EnvironmentUpdatePayload) async -> [String: Any])?
+    var onWallpaper: ((Bool) async throws -> [String: Any])?
+    var onAudio: ((Bool) async throws -> [String: Any])?
+    var onMode: ((Bool) async throws -> [String: Any])?
+    var onSnapshot: (() async throws -> String)?
     var onStatusQuery: (() async -> [String: Any])?
     var onListPacks: (() async -> [String: Any])?
     var onActivatePack: ((PackActivationPayload) async throws -> [String: Any])?
@@ -127,8 +141,12 @@ final class AgentEventServer {
                     headers[key] = value
                 }
 
-                // Only local native clients may control the wallpaper.
-                if headers["origin"] != nil {
+                let method = requestLine[0].uppercased()
+                let path = requestLine[1].components(separatedBy: "?").first ?? "/"
+                // Allow extension service workers only on the pet bridge endpoint.
+                if let origin = headers["origin"],
+                   !(method == "POST" && path == "/x-interaction" &&
+                     origin.range(of: "^chrome-extension://[a-p]{32}$", options: .regularExpression) != nil) {
                     self.sendJSON(connection: conn, status: "403 Forbidden", body: ["ok": false, "error": "browser_origin_not_allowed"])
                     return
                 }
@@ -160,8 +178,6 @@ final class AgentEventServer {
                 }
                 let body = Data(accumulated[range.upperBound...])
                 if body.count >= length {
-                    let method = requestLine[0].uppercased()
-                    let path = requestLine[1].components(separatedBy: "?").first ?? "/"
                     self.processHTTPRequest(method: method, path: path, bodyData: Data(body.prefix(length)), connection: conn)
                     return
                 }
@@ -186,6 +202,37 @@ final class AgentEventServer {
                 case ("GET", "/health"), ("GET", "/state"), ("GET", "/status"):
                     let info = (await self.onStatusQuery?()) ?? ["ok": true]
                     self.sendJSON(connection: connection, status: "200 OK", body: info)
+
+                case ("POST", "/x-interaction"):
+                    let payload = try self.decode(XInteractionPayload.self, from: bodyData)
+                    guard let handler = self.onXInteraction else { throw self.unavailable() }
+                    await handler(payload.event)
+                    self.sendJSON(connection: connection, status: "200 OK", body: ["ok": true])
+
+                case ("GET", "/pet"), ("POST", "/pet"):
+                    guard let handler = self.onPet else { throw self.unavailable() }
+                    let command = method == "POST" ? try self.decode(PetCommand.self, from: bodyData) : nil
+                    let result = try await handler(command)
+                    self.sendJSON(connection: connection, status: "200 OK", body: result)
+
+                case ("POST", "/wallpaper"), ("POST", "/audio"):
+                    let payload = try self.decode(EnabledPayload.self, from: bodyData)
+                    guard let handler = path == "/wallpaper" ? self.onWallpaper : self.onAudio else {
+                        throw self.unavailable()
+                    }
+                    let result = try await handler(payload.enabled)
+                    self.sendJSON(connection: connection, status: "200 OK", body: result)
+
+                case ("POST", "/mode"):
+                    let payload = try self.decode(ModePayload.self, from: bodyData)
+                    guard let handler = self.onMode else { throw self.unavailable() }
+                    let result = try await handler(payload.layered)
+                    self.sendJSON(connection: connection, status: "200 OK", body: result)
+
+                case ("POST", "/snapshot"):
+                    guard let handler = self.onSnapshot else { throw self.unavailable() }
+                    let path = try await handler()
+                    self.sendJSON(connection: connection, status: "200 OK", body: ["ok": true, "path": path])
 
                 case ("POST", "/event"):
                     let payload = try self.decode(AgentEventPayload.self, from: bodyData)

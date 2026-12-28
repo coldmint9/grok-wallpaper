@@ -1,9 +1,9 @@
 {
   "mcpServers": {
     "agent-live-wallpaper": {
-      "command": "node",
+      "command": "/opt/homebrew/bin/node",
       "args": [
-        "${workspaceFolder}/plugin/mcp-server/index.mjs"
+        "/Users/mint/workspace/grok-wallpaper/plugin/mcp-server/index.mjs"
       ],
       "env": {
         "AGENT_WALLPAPER_URL": "http://127.0.0.1:4789"

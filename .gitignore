@@ -46,3 +46,15 @@ packs/*/clips_*fps/
 packs/*/lighting/*_ref.jpg
 !packs/*/lighting/lights_on_add.png
 !packs/*/lighting/lights_off_mul.png
+
+# Local transfer archives, prompt drafts and backups
+three_part_png/
+three_part_png.tar*
+three_part_codex_prompt.txt
+*.tar
+*.tar.part*
+*.bak
+*~
+
+# Transparent pet and layered movies stay out of git, like the classic clips
+packs/**/*.mov

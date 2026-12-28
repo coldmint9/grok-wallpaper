@@ -7,12 +7,11 @@ import QuartzCore
 final class DesktopWallpaperWindowController {
     private var window: NSWindow?
     private let player: SeamlessWallpaperPlayer
-    private let circadian: CircadianLightingController
+    var isVisible: Bool { window?.isVisible == true }
     private var screenObserver: NSObjectProtocol?
 
-    init(player: SeamlessWallpaperPlayer, circadian: CircadianLightingController) {
+    init(player: SeamlessWallpaperPlayer) {
         self.player = player
-        self.circadian = circadian
         setupWindow()
         observeScreenChanges()
     }
@@ -58,11 +57,18 @@ final class DesktopWallpaperWindowController {
         rootLayer.backgroundColor = NSColor.black.cgColor
         rootLayer.addSublayer(player.containerLayer)
         player.layout(bounds: rootLayer.bounds)
-        circadian.startUpdating()
+
 
         win.contentView = rootView
+        win.displayIfNeeded()
         win.orderFront(nil)
         self.window = win
+    }
+
+    func hide() {
+        window?.orderOut(nil)
+        player.containerLayer.removeFromSuperlayer()
+        window = nil
     }
 
     private func observeScreenChanges() {

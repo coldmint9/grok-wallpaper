@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Grok Wallpaper X Pet Bridge",
+  "version": "1.0.0",
+  "description": "把 x.com / twitter.com 上的点赞、收藏、发帖、输入、滚动和离开事件发送给本机桌宠（127.0.0.1:4789）。",
+  "permissions": [],
+  "host_permissions": [
+    "http://127.0.0.1:4789/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
