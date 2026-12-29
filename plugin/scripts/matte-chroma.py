@@ -238,6 +238,46 @@ def wall_mask_from_source(f):
     return np.isin(lab, list(top_labels))
 
 
+def dilate(mask, iterations):
+    try:
+        from scipy import ndimage
+        return ndimage.binary_dilation(mask, iterations=iterations)
+    except ImportError:
+        out = mask.copy()
+        for _ in range(iterations):
+            nxt = out.copy()
+            nxt[1:] |= out[:-1]
+            nxt[:-1] |= out[1:]
+            nxt[:, 1:] |= out[:, :-1]
+            nxt[:, :-1] |= out[:, 1:]
+            out = nxt
+        return out
+
+
+def erode(mask, iterations):
+    return ~dilate(~mask, iterations)
+
+
+def nearest_color(fg, interior):
+    """Copy the nearest interior foreground RGB onto every pixel."""
+    try:
+        from scipy import ndimage
+        _, inds = ndimage.distance_transform_edt(~interior, return_indices=True)
+        return fg[inds[0], inds[1]]
+    except ImportError:
+        filled = fg.copy()
+        known = interior.copy()
+        for _ in range(8):
+            if known.all():
+                break
+            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                shifted_known = np.roll(known, shift=(dy, dx), axis=(0, 1))
+                shifted_rgb = np.roll(filled, shift=(dy, dx), axis=(0, 1))
+                take = (~known) & shifted_known
+                filled[take] = shifted_rgb[take]
+                known |= take
+        return filled
+
 def matte(rgb_u8, wall_clean=False):
     rgb = rgb_u8.astype(np.float32)
     bg = estimate_bg(rgb)
@@ -278,6 +318,17 @@ def matte(rgb_u8, wall_clean=False):
             wall_px += int(shadow.sum())
     alpha[alpha <= 16.0 / 255.0] = 0.0
 
+    # Bright white/pastel edges blended with green can keep G clipped near 255
+    # while ge = G - max(R, B) stays below lo=42, so the mint rim stays opaque.
+    # Tighten the key only on the 4px boundary band, then choke the outer fringe.
+    edge_band = dilate(alpha < (250.0 / 255.0), 4)
+    lo_edge = 16.0
+    tight = np.clip(1.0 - (g_excess - lo_edge) / (hi - lo_edge), 0.0, 1.0)
+    alpha[edge_band] = np.minimum(alpha[edge_band], tight[edge_band])
+    outer = dilate(alpha < 0.08, 2) & (alpha > 0.0) & (g_excess > 12.0)
+    alpha[outer] = np.clip((alpha[outer] - 0.12) / 0.88, 0.0, 1.0)
+    alpha[alpha < (4.0 / 255.0)] = 0.0
+
     fg = rgb.copy()
     edge_w = np.clip((0.98 - alpha) / 0.60, 0.0, 1.0)
     g_limit = (1.0 - 0.55 * edge_w) * max_rb + (0.55 * edge_w) * avg_rb
@@ -292,6 +343,26 @@ def matte(rgb_u8, wall_clean=False):
         fg[edge, 0] = np.minimum(fg[edge, 0], unmix_rb[:, 0])
         fg[edge, 2] = np.minimum(fg[edge, 2], unmix_rb[:, 2])
         fg[edge, 1] = np.minimum(fg[edge, 1], np.maximum(fg[edge, 0], fg[edge, 2]))
+    # Strict neutral despill on partial alpha and the 5px boundary band.
+    # Only lowers G. Never boosts R or B.
+    band5 = dilate(alpha < (250.0 / 255.0), 5)
+    target = (alpha < 1.0) | band5
+    fg_max_rb = np.maximum(fg[:, :, 0], fg[:, :, 2])
+    fg_avg_rb = 0.5 * (fg[:, :, 0] + fg[:, :, 2])
+    near_neutral = np.abs(fg[:, :, 0] - fg[:, :, 2]) < 25.0
+    g_cap = np.where(near_neutral, np.minimum(fg[:, :, 1], fg_avg_rb), np.minimum(fg[:, :, 1], fg_max_rb))
+    fg[:, :, 1] = np.where(target, np.minimum(fg[:, :, 1], g_cap), fg[:, :, 1])
+
+    # Despill alone leaves an olive/yellow rim when the green mix also pulled
+    # blue down (G ~= R > B). Replace contaminated boundary color with the
+    # nearest clean interior foreground color.
+    interior = erode(alpha > 0.98, 3) & (g_excess < 8.0)
+    if np.any(interior):
+        edge_fix = (alpha > 0.0) & (~interior) & dilate(alpha < 0.98, 5) & (g_excess > 10.0)
+        if np.any(edge_fix):
+            filled = nearest_color(fg, interior)
+            fg[edge_fix] = filled[edge_fix]
+
     fg[alpha == 0.0] = 0.0
 
     rgba = np.empty((rgb_u8.shape[0], rgb_u8.shape[1], 4), dtype=np.uint8)
@@ -343,6 +414,8 @@ def audit_frames(frames):
     green = 0
     magenta = 0
     corner = 0
+    fringe = 0
+    olive = 0
     fg_pct = []
     for rgba in frames:
         h, w = rgba.shape[:2]
@@ -360,6 +433,10 @@ def audit_frames(frames):
             alpha[-p:, :p].ravel(), alpha[-p:, -p:].ravel(),
         ])
         corner = max(corner, int(corners.max()) if corners.size else 0)
+        band = dilate(alpha < 250, 5) & (alpha >= 16)
+        ge = g - np.maximum(r, b)
+        fringe += int(np.sum(band & (ge > 6)))
+        olive += int(np.sum(band & (b < np.minimum(r, g) - 18) & (g > b + 18)))
         fg_pct.append(100.0 * float(fg.mean()))
     seam = seam_diff(frames[-1], frames[0]) if len(frames) > 1 else 0.0
     return {
@@ -369,6 +446,8 @@ def audit_frames(frames):
         "green_spill_pixels": green,
         "magenta_pixels": magenta,
         "corner_alpha_max": corner,
+        "edge_green_fringe_pixels": fringe,
+        "edge_olive_fringe_pixels": olive,
         "seam_diff": round(seam, 4),
         "mean_fg_occupancy_pct": round(float(np.mean(fg_pct)), 2),
     }
