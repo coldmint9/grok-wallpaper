@@ -70,7 +70,7 @@ bash scripts/build-app.sh
 
 ## 一键安装 Cursor / Grok Bot 插件（发命令+图片全自动自定义）
 
-安装后，在 Cursor 或 Grok Bot 里发送 `/customize-wallpaper` 或 `/customize-pet`，并附上一张角色图，Agent 会自动完成生成、纯绿幕抠像、无缝循环或 `enter → loop → exit` 三段拆分、逐帧 Alpha 检查、透明 HEVC `.mov` 编码、安装和热切换。`/wallpaper-control` 用来用自然语言控制壁纸、天气、灯光和桌宠。
+安装后，在 Cursor 或 Grok Bot 里发送 `/customize-character`，并附上一张角色图，可一次生成、验收并激活同一角色的分层动态壁纸和桌宠。也可以只发送 `/customize-wallpaper` 或 `/customize-pet`，并附上一张角色图，Agent 会自动完成生成、纯绿幕抠像、无缝循环或 `enter → loop → exit` 三段拆分、逐帧 Alpha 检查、透明 HEVC `.mov` 编码、安装和热切换。`/wallpaper-control` 用来用自然语言控制壁纸、天气、灯光和桌宠。
 
 ```bash
 bash plugin/install-plugin.sh --register-mcp

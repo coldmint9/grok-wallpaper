@@ -6,6 +6,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ ! -f "$ROOT/plugin/commands/customize-character.md" ]; then
+  echo "Missing required command: $ROOT/plugin/commands/customize-character.md" >&2
+  exit 1
+fi
 REGISTER=0
 for arg in "$@"; do
   case "$arg" in
@@ -32,6 +36,7 @@ copy_commands() {
   local dest="$1"
   mkdir -p "$dest"
   cp "$ROOT/plugin/commands/"*.md "$dest/"
+  cp "$ROOT/plugin/commands/customize-character.md" "$dest/customize-character.md"
 }
 
 echo "Plugin root: $ROOT"
@@ -100,7 +105,7 @@ status() {
 }
 
 echo "Cursor skills: $HOME/.cursor/skills/create-wallpaper-pack and create-pet-pack"
-echo "Cursor commands: $HOME/.cursor/commands/customize-wallpaper.md, customize-pet.md, wallpaper-control.md"
+echo "Cursor commands: $HOME/.cursor/commands/customize-character.md, customize-wallpaper.md, customize-pet.md, wallpaper-control.md"
 echo "Cursor local plugin: $HOME/.cursor/plugins/local/grok-wallpaper"
 
 if command -v ffmpeg >/dev/null 2>&1 || [ -x /opt/homebrew/bin/ffmpeg ] || [ -x /usr/local/bin/ffmpeg ]; then
