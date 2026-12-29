@@ -548,7 +548,12 @@ async function matteChromaVideo(args) {
   const cli = [script, "--input", expand(args.input), "--output-dir", expand(args.output_dir), "--mode", args.mode || "loop"];
   if (args.enter_frame !== undefined) cli.push("--enter-frame", String(args.enter_frame));
   if (args.peak_frame !== undefined) cli.push("--peak-frame", String(args.peak_frame));
-  if (args.loop_style) cli.push("--loop-style", args.loop_style);
+  // Walk cycles must never ping-pong: reversed frames make the pet moonwalk.
+  let loopStyle = args.loop_style;
+  if (!loopStyle && [args.input, args.output_dir, args.clip_name].some(v => typeof v === "string" && v.includes("walk_cycle"))) {
+    loopStyle = "forward";
+  }
+  if (loopStyle) cli.push("--loop-style", loopStyle);
   if (args.clip_name) cli.push("--clip-name", args.clip_name);
   if (args.wall_clean) cli.push("--wall-clean");
   if (args.qa_sheet) cli.push("--qa-sheet", expand(args.qa_sheet));
@@ -557,6 +562,22 @@ async function matteChromaVideo(args) {
   const report = parseJsonOutput(stdout);
   if (stderr.trim()) report.stderr = stderr.trim().slice(-2000);
   return report;
+}
+
+// Measure walk_cycle foot motion and write <pack>/pet.json so each character
+// walks with its own stride, facing and per-frame speed curve.
+async function calibrateWalk(packDir, args) {
+  const script = path.join(pluginRoot, "scripts", "calibrate-walk.py");
+  if (!await exists(script)) return { ok: false, error: "Missing bundled script: " + script };
+  try {
+    const python = await pythonForMatte();
+    const cli = [script, packDir, "--facing", args.walk_facing || "auto"];
+    if (args.walk_style) cli.push("--style", args.walk_style);
+    const { stdout } = await runProcess(python, cli, 20 * 60 * 1000);
+    return parseJsonOutput(stdout);
+  } catch (e) {
+    return { ok: false, error: "Walk calibration failed: " + e.message };
+  }
 }
 
 const BUILTIN_SLUGS = new Set(["office_2k_v1", "desktop_pet_v1"]);
@@ -691,6 +712,7 @@ async function encodeAndInstallPack(args) {
         type: "desktop_pet",
         version: "1.0.0"
       }, null, 2));
+      const calibration = await calibrateWalk(staging, args);
       const destination = path.join(petRoot(), args.slug);
       const validation = await validatePet(staging);
       await installDirectory(staging, destination, force);
@@ -701,6 +723,7 @@ async function encodeAndInstallPack(args) {
         path: destination,
         encoded: encoded.stdout,
         validation,
+        calibration,
         activated: false
       };
       if (args.activate !== false) {
@@ -923,7 +946,9 @@ const tools = [
       room_dir: { type: "string", description: "Optional directory containing custom room_clean_2k.jpg and related layered room files." },
       base_pack: { type: "string", description: "Pack used to copy the default room, masks, lights and skies. Defaults to office_2k_v1." },
       activate: { type: "boolean", description: "Hot-activate after install. Defaults to true." },
-      force: { type: "boolean", description: "Allow replacing an existing pack, including a built-in slug." }
+      force: { type: "boolean", description: "Allow replacing an existing pack, including a built-in slug." },
+      walk_style: { type: "string", enum: ["stride", "glide", "hop"], description: "Desktop pet walk style written to pet.json. Defaults to stride." },
+      walk_facing: { type: "string", enum: ["auto", "right", "left"], description: "Native facing of walk_cycle. Defaults to auto detection." }
     }, ["kind", "slug", "sequences_dir"]),
     run: args => encodeAndInstallPack(args)
   }

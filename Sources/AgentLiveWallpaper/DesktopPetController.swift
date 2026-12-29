@@ -78,9 +78,17 @@ private struct PetSegment: Equatable {
         pose.rawValue + (part == .single ? "" : "_" + part.rawValue) + ".mov"
     }
 
-    static let required = PetPose.allCases.flatMap { pose in
+    static func segments(of pose: PetPose) -> [PetSegment] {
         pose.sustained ? [pose.start, PetSegment(pose, .loop), PetSegment(pose, .exit)] : [pose.start]
     }
+
+    static let required = PetPose.allCases.flatMap { segments(of: $0) }
+
+    // Only the seven core clips are mandatory. Extended three-part actions and
+    // pet_x_like are optional; a pack without them falls back to a core pose.
+    static let core: [PetSegment] = [PetPose.idle, .walk_cycle, .crouch, .thinking, .working, .speaking, .celebrating]
+        .map { PetSegment($0, .single) }
+    static let extended: [PetSegment] = required.filter { !core.contains($0) }
 }
 
 private final class PetPanel: NSPanel {
@@ -181,6 +189,24 @@ private final class PetClip {
     private(set) var invalid = 0
     private(set) var ended = false
     private var observer: NSObjectProtocol?
+    private var fps: Double = 24
+    private(set) var frameCount = 0
+
+    /// Index of the frame currently on screen, used to look up per-frame walk speeds.
+    var frameIndex: Int {
+        let t = player.currentTime().seconds
+        guard t.isFinite, frameCount > 0 else { return 0 }
+        return min(frameCount - 1, max(0, Int((t * fps).rounded(.down))))
+    }
+
+    private func loadTiming() {
+        guard frameCount == 0, let item = player.currentItem else { return }
+        if let track = item.asset.tracks(withMediaType: .video).first, track.nominalFrameRate > 1 {
+            fps = Double(track.nominalFrameRate)
+        }
+        let d = item.duration.seconds
+        if d.isFinite, d > 0 { frameCount = max(1, Int((d * fps).rounded())) }
+    }
 
     init(_ segment: PetSegment, directory: URL) {
         self.segment = segment
@@ -205,6 +231,7 @@ private final class PetClip {
 
     func prepare() {
         guard first == nil, player.status == .readyToPlay else { return }
+        loadTiming()
         if !primed {
             primed = true
             player.preroll(atRate: 1) { _ in }
@@ -227,9 +254,10 @@ private final class PetClip {
     // Probe just the first decoded frame on selection, never during directory scans.
     static func validate(_ directory: URL) throws {
         var size: CGSize?
-        for segment in PetSegment.required {
+        for segment in PetSegment.core + PetSegment.extended {
             let url = directory.appendingPathComponent(segment.filename)
             let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            if attrs == nil && PetSegment.extended.contains(segment) { continue }
             guard attrs?[.type] as? FileAttributeType == .typeRegular else {
                 throw ControlError("Missing or non-regular pet clip: " + url.lastPathComponent)
             }
@@ -293,6 +321,77 @@ private final class PetClip {
     }
 }
 
+// Per-character walk profile stored in <pet-pack>/pet.json.
+private struct PetPackConfig: Decodable {
+    struct Walk: Decodable {
+        var style: String?
+        var facing: String?
+        var speedRatio: Double?
+        var minSpeedFactor: Double?
+        var bobAmplitude: Double?
+        var bobHz: Double?
+        var frameSpeeds: [Double]?
+    }
+    struct Anchors: Decodable {
+        var seatBottomRatio: Double?
+        var wallPadding: Double?
+    }
+    var id: String?
+    var name: String?
+    var walk: Walk?
+    var anchors: Anchors?
+}
+
+private struct PetWalkProfile {
+    var style = "stride"
+    var facingLeft = false
+    // Horizontal travel in window heights per second at frame weight 1.0, so
+    // stride length scales with the pet size automatically.
+    var speedRatio = 264.0 / 1280.0
+    var minSpeedFactor = 0.0
+    var bobAmplitude = 0.0
+    var bobHz = 0.0
+    var frameSpeeds: [Double] = []
+    var calibrated = false
+
+    init() {}
+
+    init(_ walk: PetPackConfig.Walk?) {
+        guard let walk else { return }
+        calibrated = true
+        if let v = walk.style, ["stride", "glide", "hop"].contains(v) { style = v }
+        facingLeft = walk.facing == "left"
+        if let v = walk.speedRatio, v.isFinite, v > 0 { speedRatio = min(v, 2) }
+        if let v = walk.minSpeedFactor, v.isFinite { minSpeedFactor = min(max(v, 0), 1.5) }
+        if let v = walk.bobAmplitude, v.isFinite { bobAmplitude = min(max(v, 0), 0.2) }
+        if let v = walk.bobHz, v.isFinite { bobHz = min(max(v, 0), 10) }
+        if let v = walk.frameSpeeds, !v.isEmpty { frameSpeeds = v.map { $0.isFinite ? min(max($0, 0), 1.5) : 0 } }
+    }
+
+    /// Normalized horizontal velocity weight for the frame on screen.
+    func weight(frame index: Int, count: Int) -> Double {
+        var w: Double
+        if !frameSpeeds.isEmpty {
+            let i: Int
+            if count > 0 && frameSpeeds.count != count {
+                i = index * frameSpeeds.count / count
+            } else {
+                i = index
+            }
+            w = frameSpeeds[min(max(i, 0), frameSpeeds.count - 1)]
+        } else {
+            let phase = count > 0 ? Double(index) / Double(count) : 0
+            switch style {
+            case "glide": w = 0.85 + 0.15 * sin(2 * .pi * phase)
+            case "hop": w = max(0, sin(2 * .pi * 2 * phase))
+            default: w = 1
+            }
+        }
+        guard w > 0.001 else { return 0 }
+        return max(w, minSpeedFactor)
+    }
+}
+
 @MainActor
 final class DesktopPetController: NSObject {
     private static let builtin = "desktop_pet_v1"
@@ -320,6 +419,7 @@ final class DesktopPetController: NSObject {
         guard let url = packs[slug] else { throw ControlError("Unknown pet pack: " + slug) }
         try PetClip.validate(url)
         directory = url
+        loadPetConfig()
         UserDefaults.standard.set(slug, forKey: "pet.pack")
         if enabled {
             // Keep the last displayed image until the new player is ready.
@@ -339,6 +439,49 @@ final class DesktopPetController: NSObject {
     // (The shoe soles end at 178/1280; aligning those put her feet on the Dock.)
     private static let seatBottomRatio: CGFloat = 630.0 / 1280
     private static let wallPadding: CGFloat = 100.0 / 720
+    private var walkProfile = PetWalkProfile()
+    private var packSeatBottomRatio: CGFloat?
+    private var packWallPadding: CGFloat?
+    private var seatBottomRatio: CGFloat { packSeatBottomRatio ?? Self.seatBottomRatio }
+    private var wallPadding: CGFloat { packWallPadding ?? Self.wallPadding }
+    private var bobPhase = 0.0
+    private var bobEnvelope = 0.0
+    private var lastWalkWeight = 0.0
+
+    private func loadPetConfig() {
+        walkProfile = PetWalkProfile()
+        packSeatBottomRatio = nil
+        packWallPadding = nil
+        bobEnvelope = 0
+        let url = directory.appendingPathComponent("pet.json")
+        guard let data = try? Data(contentsOf: url) else { return }
+        guard let config = try? JSONDecoder().decode(PetPackConfig.self, from: data) else {
+            NSLog("Ignoring invalid pet.json in %@", directory.lastPathComponent)
+            return
+        }
+        walkProfile = PetWalkProfile(config.walk)
+        if let v = config.anchors?.seatBottomRatio, v > 0, v < 1 { packSeatBottomRatio = CGFloat(v) }
+        if let v = config.anchors?.wallPadding, v >= 0, v < 1 { packWallPadding = CGFloat(v) }
+    }
+
+    private func clipExists(_ segment: PetSegment) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(segment.filename).path)
+    }
+
+    private func poseAvailable(_ pose: PetPose) -> Bool {
+        PetSegment.segments(of: pose).allSatisfy(clipExists)
+    }
+
+    /// Extended poses missing from this pack map to the nearest core pose.
+    private func resolved(_ pose: PetPose) -> PetPose {
+        if poseAvailable(pose) { return pose }
+        switch pose {
+        case .pet_working_read, .pet_working_notes: return .working
+        case .pet_x_like: return .celebrating
+        case .pet_dock_sit, .pet_wall_lean, .pet_browse_x: return .idle
+        default: return pose
+        }
+    }
     private var anchored: PetPose?
     private var wallSide = PetDirection.right
     private var browseDeadline: Double?
@@ -382,21 +525,30 @@ final class DesktopPetController: NSObject {
         manual == nil && agent == .idle && clickAction == nil &&
             anchored == nil && target != .pet_browse_x && target != .pet_x_like
     }
-    private var walkSpeed: CGFloat {
-        // Right-facing source: planted toe travels ~11 px left/frame at 24 fps.
-        let baseWalkSpeed: CGFloat = 11 * 24
-        let baseHeight: CGFloat = 1280
-        let height = panel?.frame.height ?? size.width * 16 / 9
-        return baseWalkSpeed * (height / baseHeight)
-    }
+    private var panelHeight: CGFloat { panel?.frame.height ?? size.width * 16 / 9 }
+    /// Nominal travel speed (points/s) at frame weight 1.0 for this character.
+    private var walkSpeed: CGFloat { panelHeight * CGFloat(walkProfile.speedRatio) }
     var onMenuChange: (() -> Void)?
 
     func restoreIfEnabled() {
         directory = packs[Self.builtin] ?? directory
-        if let saved = UserDefaults.standard.string(forKey: "pet.pack"), saved != Self.builtin {
-            do { try selectPack(saved) }
+        loadPetConfig()
+        // Prefer the angel pet on launch whenever it is installed; otherwise use
+        // the last selected pack, falling back to the built-in pet.
+        let saved = UserDefaults.standard.string(forKey: "pet.pack")
+        let wanted: String
+        if packs["angel_pet_v1"] != nil {
+            wanted = "angel_pet_v1"
+        } else if let saved, packs[saved] != nil {
+            wanted = saved
+        } else {
+            wanted = Self.builtin
+        }
+        if wanted != Self.builtin {
+            do { try selectPack(wanted) }
             catch { NSLog("Pet pack unavailable: %@", error.localizedDescription) }
         }
+        UserDefaults.standard.set(directory.lastPathComponent, forKey: "pet.pack")
         if UserDefaults.standard.bool(forKey: "pet.enabled") {
             try? apply(PetCommand(enabled: true))
         }
@@ -610,7 +762,7 @@ final class DesktopPetController: NSObject {
         let pose: PetPose
         let pointerOnDock = NSEvent.mouseLocation.y <= dockTop + 16
         let nearWall = min(left, right) <= 32
-        let seat = frame.minY + frame.height * Self.seatBottomRatio
+        let seat = frame.minY + frame.height * seatBottomRatio
         let nearDock = frame.minY <= dockTop + 80 || abs(seat - dockTop) <= 80
         // A horizontal drag from the default floor position can reach either wall.
         if dockTop - screen.frame.minY > 1 && (pointerOnDock || (nearDock && !nearWall)) {
@@ -619,6 +771,10 @@ final class DesktopPetController: NSObject {
             pose = .pet_wall_lean
             wallSide = left < right ? .left : .right
         } else {
+            place()
+            return
+        }
+        guard poseAvailable(pose) else {
             place()
             return
         }
@@ -640,9 +796,9 @@ final class DesktopPetController: NSObject {
         if anchored == .pet_dock_sit {
             // Rest the seated hip/thigh line on the Dock top; calves and shoes
             // hang in front of the Dock.
-            y = Self.dockTop(on: screen) - height * Self.seatBottomRatio
+            y = Self.dockTop(on: screen) - height * seatBottomRatio
         } else if anchored == .pet_wall_lean {
-            let inset = width * Self.wallPadding
+            let inset = width * wallPadding
             positionX = wallSide == .left ? screen.frame.minX - inset : screen.frame.maxX - width + inset
         }
         panel.setFrame(NSRect(x: positionX, y: y, width: width, height: height), display: true)
@@ -653,7 +809,8 @@ final class DesktopPetController: NSObject {
         CATransaction.commit()
     }
 
-    private func request(_ pose: PetPose, restart: Bool = false) {
+    private func request(_ requested: PetPose, restart: Bool = false) {
+        let pose = resolved(requested)
         if let anchor = anchored, pose != anchor {
             anchored = nil
             if current?.pose != anchor && view?.tracking == false { place() }
@@ -813,8 +970,19 @@ final class DesktopPetController: NSObject {
             view.sprite.contents = frame.image
             rendered += 1
         }
-        if target == .walk_cycle && current?.pose == target && !view.tracking, let area {
-            positionX += (direction == .right ? 1 : -1) * walkSpeed * elapsed
+        // Translate only while the walk clip is actually on screen and the
+        // current walk frame is a stepping frame (weight > 0), and only in the
+        // roam/follow modes. Standing or turnaround frames never slide.
+        let walking = current?.pose == .walk_cycle && !view.tracking &&
+            (movement == .roam || movement == .follow) && anchored == nil
+        var weight = 0.0
+        if walking, let clip = current {
+            weight = walkProfile.weight(frame: clip.frameIndex, count: clip.frameCount)
+        }
+        lastWalkWeight = weight
+        if walking, weight > 0, let area {
+            let stepSpeed = panelHeight * CGFloat(walkProfile.speedRatio) * CGFloat(weight)
+            positionX += (direction == .right ? 1 : -1) * stepSpeed * elapsed
             let limit = area.maxX - panel.frame.width
             positionX = min(max(positionX, area.minX), limit)
             if !free || movement != .follow {
@@ -823,8 +991,16 @@ final class DesktopPetController: NSObject {
             }
             panel.setFrameOrigin(NSPoint(x: positionX.rounded(), y: panel.frame.minY))
         }
-        view.faceLeft((current?.pose == .walk_cycle && direction == .left) ||
-                      (current?.pose == .pet_wall_lean && wallSide == .left))
+        // Mirror when the travel direction differs from the clip's native facing.
+        let walkMirror = current?.pose == .walk_cycle && ((direction == .left) != walkProfile.facingLeft)
+        view.faceLeft(walkMirror || (current?.pose == .pet_wall_lean && wallSide == .left))
+        let bobTarget = walking && weight > 0 && walkProfile.bobAmplitude > 0 ? 1.0 : 0.0
+        bobEnvelope += (bobTarget - bobEnvelope) * (1 - exp(-elapsed / 0.18))
+        if bobEnvelope < 0.001 { bobEnvelope = 0 }
+        if walking { bobPhase += elapsed }
+        let bob = CGFloat(walkProfile.bobAmplitude * bobEnvelope) * panel.frame.height *
+            CGFloat(sin(2 * .pi * walkProfile.bobHz * bobPhase))
+        view.sprite.position = CGPoint(x: panel.frame.width / 2, y: panel.frame.height / 2 + bob)
         updateHitTest()
     }
 
@@ -844,6 +1020,11 @@ final class DesktopPetController: NSObject {
             "simulatedCursorX": simulatedCursorX as Any? ?? NSNull(),
             "movementMode": movement.rawValue, "roaming": movement == .roam,
             "direction": direction.rawValue, "size": size.rawValue, "walkSpeed": walkSpeed,
+            "walkStyle": walkProfile.style, "walkSpeedRatio": walkProfile.speedRatio,
+            "walkFacing": walkProfile.facingLeft ? "left" : "right",
+            "walkCalibrated": walkProfile.calibrated, "walkFrames": walkProfile.frameSpeeds.count,
+            "walkFrameIndex": current?.pose == .walk_cycle ? (current?.frameIndex ?? 0) : 0,
+            "walkFrameWeight": lastWalkWeight,
             "xEngaged": xEngaged,
             "renderedFrames": rendered, "completedLoops": loops,
             "invalidFrames": invalid + (current?.invalid ?? 0) + (pending?.invalid ?? 0),

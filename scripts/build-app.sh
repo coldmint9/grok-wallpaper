@@ -68,6 +68,9 @@ for clip in idle thinking working speaking celebrating crouch walk_cycle pet_x_l
   [[ -s "$movie" ]] || { echo "Missing $movie" >&2; exit 1; }
   cp "$movie" "$pet_dir/"
 done
+if [[ -s "$ROOT_DIR/packs/desktop_pet_v1/pet.json" ]]; then
+  cp "$ROOT_DIR/packs/desktop_pet_v1/pet.json" "$pet_dir/pet.json"
+fi
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -267,6 +267,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fm = FileManager.default
         var candidates: [URL] = []
 
+        // Remember the last activated pack. When nothing is saved, or the saved
+        // pack is still the old default office_2k_v1, prefer angel_office_v1 if installed.
+        let savedSlug = UserDefaults.standard.string(forKey: "last_pack_slug")
+        let savedPath = UserDefaults.standard.string(forKey: "last_pack_path")
+        let savedIsOldDefault = savedSlug == nil || savedSlug == "office_2k_v1" ||
+            (savedPath.map { URL(fileURLWithPath: $0).lastPathComponent == "office_2k_v1" } ?? true)
+        let angelOffice = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/AgentLiveWallpaper/packs/angel_office_v1")
+        if savedIsOldDefault, fm.fileExists(atPath: angelOffice.appendingPathComponent("pack.json").path) ||
+            fm.fileExists(atPath: angelOffice.appendingPathComponent("STATE_MACHINE.json").path) {
+            return angelOffice
+        }
+        if !savedIsOldDefault, let savedPath {
+            let saved = URL(fileURLWithPath: savedPath)
+            if fm.fileExists(atPath: saved.appendingPathComponent("pack.json").path) ||
+                fm.fileExists(atPath: saved.appendingPathComponent("STATE_MACHINE.json").path) {
+                return saved
+            }
+        }
+
         // The first native upgrade selects the new office even from an older saved pack.
         let office = "packs/office_2k_v1"
         let local = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(office)

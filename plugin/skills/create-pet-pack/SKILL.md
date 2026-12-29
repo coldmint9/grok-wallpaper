@@ -105,3 +105,41 @@ python3 plugin/scripts/matte-chroma.py --input raw.mp4 --output-dir frames/idle 
 python3 plugin/scripts/matte-chroma.py --input sit.mp4 --output-dir frames --mode three-part --enter-frame 48 --clip-name pet_dock_sit
 swift -O plugin/scripts/encode-alpha.swift frames --output-dir /tmp/custom_pet
 ```
+
+## Per-character walk profile
+
+Each pet pack can carry a `pet.json` that tells the app how this character walks:
+
+```json
+{
+  "id": "custom_pet",
+  "name": "Custom Pet",
+  "walk": {
+    "style": "stride",
+    "facing": "right",
+    "speedRatio": 0.15,
+    "minSpeedFactor": 0.0,
+    "bobAmplitude": 0.0,
+    "bobHz": 0.0,
+    "frameSpeeds": [1.0, 0.9]
+  }
+}
+```
+
+- `style`: `stride`, `glide` (gentle hover bob) or `hop`.
+- `facing`: native direction of `walk_cycle.mov`; the app mirrors the sprite when walking the other way.
+- `speedRatio`: travel speed in pet-window heights per second at frame weight 1.0, so resizing the pet keeps the stride matched.
+- `frameSpeeds`: one weight per `walk_cycle` frame. Standing and turnaround frames are `0`, so the pet never slides while standing.
+- Optional `anchors.seatBottomRatio` and `anchors.wallPadding` override the Dock-sit and wall-lean placement.
+
+`encode_and_install_pack` runs `plugin/scripts/calibrate-walk.py` automatically for `kind: "desktop_pet"` and reports the result as `calibration`. Pass `walk_style` and `walk_facing` to override detection. To recalibrate by hand:
+
+```bash
+plugin/.venv/bin/python plugin/scripts/calibrate-walk.py <pet-pack-dir> --style stride --facing auto
+```
+
+The seven core clips are required. The extended clips (`pet_dock_sit_*`, `pet_wall_lean_*`, `pet_working_read_*`, `pet_working_notes_*`, `pet_browse_x_*`, `pet_x_like`) are optional; when one is missing the app plays the nearest core pose (`working` for read/notes, `idle` for dock sit, wall lean and browse X, `celebrating` for `pet_x_like`).
+
+## Walk cycle loop guard
+
+`walk_cycle` must loop forward only. A ping-pong loop plays the second half in reverse, so the character walks backward (moonwalk). When the input, output directory, or `clip_name` contains `walk_cycle`, `matte_chroma_video` defaults `loop_style` to `forward` unless the caller explicitly passes `loop_style`. Generate the walk so its last frame matches the first frame (same hub image as start and end), then keep `loop_style: "forward"`.
