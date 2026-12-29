@@ -5,6 +5,8 @@
   "use strict";
 
   const LIKE = '[data-testid="like"]';
+  const UNLIKE = '[data-testid="unlike"]';
+  const REPOST = '[data-testid="retweet"], [data-testid="retweetConfirm"]';
   const BOOKMARK = '[data-testid="bookmark"]';
   const POST = '[data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
   const COMPOSE = '[data-testid="tweetTextarea_0"]';
@@ -37,9 +39,16 @@
     (ev) => {
       const t = ev.target;
       if (!(t instanceof Element)) return;
+      // Clicking an already-liked post removes the like: not a celebration.
+      if (t.closest(UNLIKE)) return;
       const like = t.closest(LIKE);
       if (like) {
         send({ event: "like", ...coordsFor(like) });
+        return;
+      }
+      const repost = t.closest(REPOST);
+      if (repost) {
+        send({ event: "retweet", ...coordsFor(repost) });
         return;
       }
       const bookmark = t.closest(BOOKMARK);
@@ -86,7 +95,26 @@
   window.addEventListener("scroll", onScroll, { passive: true, capture: true });
   document.addEventListener("scroll", onScroll, { passive: true, capture: true });
 
-  // Leaving the page.
+  // Opening or focusing an X tab starts browsing right away (no scroll needed).
+  function onArrive() {
+    if (document.visibilityState === "hidden") return;
+    lastScrollSent = Date.now();
+    send({ event: "browse" });
+  }
+  onArrive();
+  window.addEventListener("focus", onArrive);
+  window.addEventListener("pageshow", onArrive);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") onArrive();
+  });
+
+  // Keep browsing alive while the tab stays visible, even without scrolling.
+  setInterval(() => {
+    if (document.visibilityState === "visible") send({ event: "browse" });
+  }, 4000);
+
+  // Leaving the page: only when the tab is actually hidden or closed. A plain
+  // window blur (e.g. clicking the desktop pet) keeps X on screen.
   let lastLeaveSent = 0;
   function onLeave() {
     const now = Date.now();
@@ -97,5 +125,5 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") onLeave();
   });
-  window.addEventListener("blur", onLeave);
+  window.addEventListener("pagehide", onLeave);
 })();

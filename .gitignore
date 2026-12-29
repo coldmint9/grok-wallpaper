@@ -37,15 +37,9 @@ artifacts/macos-chrome-1080p.png
 artifacts/center-feather-mask-*.png
 artifacts/office-2k-backdrop-aligned.png
 
-# Video assets are distributed through GitHub Releases
-packs/*/clips/*.mp4
-packs/*/clips_*fps/
+# Packaged release archives
 *.wallpaperpack.zip
 
-# Intermediate lighting reference images; runtime lightmaps are tracked
-packs/*/lighting/*_ref.jpg
-!packs/*/lighting/lights_on_add.png
-!packs/*/lighting/lights_off_mul.png
 
 # Local transfer archives, prompt drafts and backups
 three_part_png/
@@ -55,6 +49,3 @@ three_part_codex_prompt.txt
 *.tar.part*
 *.bak
 *~
-
-# Transparent pet and layered movies stay out of git, like the classic clips
-packs/**/*.mov

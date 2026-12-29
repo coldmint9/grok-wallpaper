@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pet = DesktopPetController()
     private let watcher = GrokBotActivityWatcher()
+    private let xBrowserWatcher = XBrowserWatcher()
     private let player = SeamlessWallpaperPlayer()
     private let circadian = CircadianLightingController()
     private let weatherService = WeatherService()
@@ -57,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.player.transition(to: target, agent: target == "idle" ? nil : "grok-bot")
         }
         watcher.start()
+        xBrowserWatcher.onEvent = { [weak self] event in
+            self?.pet.receiveXInteraction(event)
+        }
+        xBrowserWatcher.start()
 
         server.onEvent = { [weak self] payload in
             await MainActor.run {
@@ -229,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         pet.stop()
         watcher.stop()
+        xBrowserWatcher.stop()
         server.stop()
         weatherService.stop()
         circadian.stop()

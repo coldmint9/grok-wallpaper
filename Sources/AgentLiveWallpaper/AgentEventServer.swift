@@ -144,9 +144,14 @@ final class AgentEventServer {
                 let method = requestLine[0].uppercased()
                 let path = requestLine[1].components(separatedBy: "?").first ?? "/"
                 // Allow extension service workers only on the pet bridge endpoint.
+                let extensionOrigin: String? = {
+                    guard let origin = headers["origin"],
+                          origin.range(of: "^(chrome-extension|moz-extension|safari-web-extension)://[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil
+                    else { return nil }
+                    return origin
+                }()
                 if let origin = headers["origin"],
-                   !(method == "POST" && path == "/x-interaction" &&
-                     origin.range(of: "^chrome-extension://[a-p]{32}$", options: .regularExpression) != nil) {
+                   !((method == "POST" || method == "OPTIONS") && path == "/x-interaction" && extensionOrigin != nil) {
                     self.sendJSON(connection: conn, status: "403 Forbidden", body: ["ok": false, "error": "browser_origin_not_allowed"])
                     return
                 }
@@ -203,11 +208,14 @@ final class AgentEventServer {
                     let info = (await self.onStatusQuery?()) ?? ["ok": true]
                     self.sendJSON(connection: connection, status: "200 OK", body: info)
 
+                case ("OPTIONS", "/x-interaction"):
+                    self.sendJSON(connection: connection, status: "204 No Content", body: [:], cors: true)
+
                 case ("POST", "/x-interaction"):
                     let payload = try self.decode(XInteractionPayload.self, from: bodyData)
                     guard let handler = self.onXInteraction else { throw self.unavailable() }
                     await handler(payload.event)
-                    self.sendJSON(connection: connection, status: "200 OK", body: ["ok": true])
+                    self.sendJSON(connection: connection, status: "200 OK", body: ["ok": true], cors: true)
 
                 case ("GET", "/pet"), ("POST", "/pet"):
                     guard let handler = self.onPet else { throw self.unavailable() }
@@ -288,9 +296,13 @@ final class AgentEventServer {
         ControlError("app_unavailable", status: "503 Service Unavailable")
     }
 
-    private func sendJSON(connection: NWConnection, status: String, body: [String: Any]) {
-        let jsonData = (try? JSONSerialization.data(withJSONObject: body, options: [])) ?? Data("{}".utf8)
-        let header = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(jsonData.count)\r\nConnection: close\r\n\r\n"
+    private func sendJSON(connection: NWConnection, status: String, body: [String: Any], cors: Bool = false) {
+        let noBody = status.hasPrefix("204")
+        let jsonData = noBody ? Data() : ((try? JSONSerialization.data(withJSONObject: body, options: [])) ?? Data("{}".utf8))
+        let corsHeaders = cors
+            ? "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\n"
+            : ""
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(jsonData.count)\r\n\(corsHeaders)Connection: close\r\n\r\n"
         var response = Data(header.utf8)
         response.append(jsonData)
         connection.send(content: response, completion: .contentProcessed { _ in

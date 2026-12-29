@@ -10,7 +10,7 @@
 
 *晴天打字 → 雨夜思考 → 黄昏庆祝。动图用应用的 Metal 渲染器和角色视频导出，依次演示三组设置。*
 
-> **版本说明**　[公开下载的 v0.1.0 素材包](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0)提供经典 2K 壁纸。下方的桌宠、分层角色和新版窗景来自开发版，尚未随该素材包发布。
+> **素材说明**　本仓库的 [packs/](packs/) 包含全部默认素材：经典 2K 壁纸、分层角色、窗景、音效和 23 段桌宠动画。克隆仓库后即可直接构建。[v0.1.0 下载包](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0)仅包含旧的经典 2K 壁纸。
 
 ## 桌宠模式
 
@@ -22,7 +22,7 @@
 
 > 🥚 **小彩蛋**　下次逛 [X.com](https://x.com/) 时，记得带上她。刷到喜欢的帖子，点个赞，再偷偷看她一眼。
 >
-> 需要开发版桌宠和 X Pet Bridge 浏览器扩展。
+> 开启桌宠并授予应用 macOS「辅助功能」权限后，无需安装浏览器扩展即可联动。
 
 以上动图取自桌宠实际播放的透明视频。关闭穿透模式后，可以试试这几种互动。
 
@@ -52,18 +52,17 @@
 | **下雨 · 斜雨和水滴** | **雷雨 · 闪电照亮窗外** | **下雪 · 远近两层雪花** |
 | ![雨丝斜落在落地窗外](docs/assets/window-rainy.jpg) | ![雷雨中，冷光照亮玻璃和房间](docs/assets/window-thunderstorm.jpg) | ![大小不同的雪花飘过窗外](docs/assets/window-snowy.jpg) |
 
-开发版用 Metal 把云、雨雪和星光限制在窗玻璃范围内。雨滴沿着玻璃往下滑，雷雨时闪电会短暂照亮室内。晴夜由「深夜」和「晴天」组合得到。
+应用用 Metal 把云、雨雪和星光限制在窗玻璃范围内。雨滴沿着玻璃往下滑，雷雨时闪电会短暂照亮室内。晴夜由「深夜」和「晴天」组合得到。
 
 **自动模式** 会按 Mac 本地时间切换天色。天气服务通过 GeoJS 按 IP 估算大致位置并缓存，约每 30 分钟向 [Open-Meteo](https://open-meteo.com/) 查询一次天气。网络不可用时会保留上次的天气，也可以从菜单手动选择。
 
 ## 安装与启动
 
-以下步骤适用于公开的经典 2K 版。准备一台运行 macOS 13 或更高版本的 Apple Silicon Mac，安装 Xcode Command Line Tools（`xcode-select --install`）。先将 [office_2k_v1.wallpaperpack.zip](https://github.com/coldmint9/grok-wallpaper/releases/download/v0.1.0/office_2k_v1.wallpaperpack.zip) 下载到「下载」目录，再运行以下命令。
+准备一台运行 macOS 13 或更高版本的 Apple Silicon Mac，安装 Xcode Command Line Tools（`xcode-select --install`），再运行以下命令。所有默认素材已随仓库提供。
 
 ```bash
 git clone https://github.com/coldmint9/grok-wallpaper.git
 cd grok-wallpaper
-unzip -o ~/Downloads/office_2k_v1.wallpaperpack.zip -d packs
 bash scripts/build-app.sh
 ```
 
@@ -107,7 +106,7 @@ curl --noproxy '*' -s http://127.0.0.1:4789/environment \
 </details>
 
 <details>
-<summary>MCP、自定义素材与开发版联动</summary>
+<summary>MCP、自定义素材与联动</summary>
 
 安装 Node.js 18 或更高版本，启动壁纸应用，再将 [plugin/mcp.json](plugin/mcp.json) 中的配置合并到客户端。若客户端不支持工作区变量，请将 `args` 改为本机脚本的绝对路径。
 
@@ -123,14 +122,15 @@ curl --noproxy '*' -s http://127.0.0.1:4789/environment \
 }
 ```
 
-经典版提供切换动作、设置环境、列出和安装壁纸包、控制音乐五个工具。要制作自己的场景，把一张角色图和场景描述交给支持图片和视频生成的 Agent，让它按 [自定义壁纸指南](plugin/skills/create-wallpaper-pack/SKILL.md) 制作素材包。
+MCP 可以切换动作、设置环境、列出和安装壁纸包、控制音乐。要制作自己的场景，把一张角色图和场景描述交给支持图片和视频生成的 Agent，让它按 [自定义壁纸指南](plugin/skills/create-wallpaper-pack/SKILL.md) 制作素材包。
 
-开发版将 MCP 工具扩展到 11 个，新增状态查询、桌宠控制、模式切换、壁纸开关、动作音效开关和素材包校验。具体接口和素材目录见开发版随附的 `docs/USAGE.md`。
+当前版本共有 11 个 MCP 工具，还包括状态查询、桌宠控制、模式切换、壁纸开关、动作音效开关和素材包校验。具体接口和素材目录见 `docs/USAGE.md`。
 
 - 通过 `GET /pet` 查询桌宠，向 `POST /pet` 发送 `{"enabled":true,"movementMode":"follow"}` 开启跟随，再向 `POST /wallpaper` 发送 `{"enabled":false}` 只保留桌宠。
 - 通过 `plugin/hooks/push-state.sh` 将 Claude Code 或 Codex 的提交消息、调用工具和本轮结束事件映射为 `thinking`、`working` 和 `celebrate`。本轮结束不一定代表任务成功。
 - 开启「自动监听本地 Grok Bot」后，应用根据本地目录的修改时间推测活动，不读取会话内容。需要准确区分工作和完成时，可直接发送 `POST /event`。
-- 可选的 `plugin/x-pet-bridge/` 扩展把 x.com 上的点赞、收藏、发帖、输入及滚动事件发到本机 `POST /x-interaction`。请求体只需要 `event`，例如 `{"event":"like"}`。`scroll`、`compose`、`browse` 会让她低头刷 X；`like`、`bookmark`、`retweet`、`post`、`reply` 会触发点赞反应；`leave` 让她回到待机。持续动作使用 `<动作>_enter.mov`、`<动作>_loop.mov`、`<动作>_exit.mov`，动作名为 `pet_dock_sit`、`pet_wall_lean`、`pet_working_read`、`pet_working_notes`、`pet_browse_x`；`pet_x_like` 是单段。
+- X.com 联动默认无需浏览器扩展。在「系统设置 → 隐私与安全性 → 辅助功能」中允许 AgentLiveWallpaper 后，应用会识别 Chrome、Safari、Edge 等浏览器窗口当前是否打开 x.com 或 twitter.com，并识别点赞、转发、收藏和发帖。桌宠会先拿出手机，持续浏览循环，离开 X 后收起手机；浏览 X 期间，本地 Grok Bot 的活动不会打断这些动作。离开后恢复到当前的 Agent 状态。未授予辅助功能权限时，可以安装下面的可选扩展。
+- 可选的 `plugin/x-pet-bridge/` 扩展会在打开或切回 x.com 时立即发送浏览事件，页面可见期间每 4 秒保持联动，并把点赞、转发、收藏、发帖、输入、滚动及离开页面的事件发到本机 `POST /x-interaction`。请求体只需要 `event`，例如 `{"event":"like"}`。`scroll`、`compose`、`browse` 会让她低头刷 X；`like`、`bookmark`、`retweet`、`post`、`reply` 会触发点赞反应；`leave` 让她收起手机，恢复到当前状态。持续动作使用 `<动作>_enter.mov`、`<动作>_loop.mov`、`<动作>_exit.mov`，动作名为 `pet_dock_sit`、`pet_wall_lean`、`pet_working_read`、`pet_working_notes`、`pet_browse_x`；`pet_x_like` 是单段。
 
 </details>
 
@@ -142,11 +142,11 @@ curl --noproxy '*' -s http://127.0.0.1:4789/environment \
 - **[Live wallpaper](#壁纸模式)** sits behind desktop icons and lets clicks pass through. Classic mode plays nine 2K clips. The layered preview renders the room, character and view separately so the weather can change mid-action.
 - **[Weather and lighting](#天气系统)** work independently. Try a rainy night with warm lamps, or let the app follow local time and weather. The weather service estimates location by IP and checks Open-Meteo about every 30 minutes.
 
-> 🥚 **Easter egg**　Take her along next time you browse [X.com](https://x.com/). When you like a post, sneak a glance at her. Requires the development build and the X Pet Bridge browser extension.
+> 🥚 **Easter egg**　Take her along next time you browse [X.com](https://x.com/). When you like a post, sneak a glance at her. No browser extension is needed when the app has macOS Accessibility permission. It detects X.com or Twitter and reacts to likes, reposts, bookmarks and posts. The [X Pet Bridge](plugin/x-pet-bridge/README.md) extension is optional.
 
-**Availability.** The [v0.1.0 download](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0) contains the classic 2K pack. The desktop pet, layered animation and updated window effects shown above are development previews.
+**Availability.** All default wallpaper and desktop pet assets are included in [packs/](packs/). The older [v0.1.0 download](https://github.com/coldmint9/grok-wallpaper/releases/tag/v0.1.0) contains only the classic 2K pack.
 
-On Apple Silicon with macOS 13 or later, install Xcode Command Line Tools and download the pack to `~/Downloads`. Run the [build commands](#安装与启动), then use the menu bar TV icon or the [local HTTP API](#接入-agent). For MCP, install Node.js 18+ and adapt [plugin/mcp.json](plugin/mcp.json) to your local checkout.
+On Apple Silicon with macOS 13 or later, install Xcode Command Line Tools. Run the [build commands](#安装与启动), then use the menu bar TV icon or the [local HTTP API](#接入-agent). For MCP, install Node.js 18+ and adapt [plugin/mcp.json](plugin/mcp.json) to your local checkout.
 
 ## 致谢与许可 · Credits and license
 

@@ -343,6 +343,9 @@ final class DesktopPetController: NSObject {
     private var wallSide = PetDirection.right
     private var browseDeadline: Double?
     private var resumeBrowse = false
+    // True from the first X browse/like event until X is left (or the browse
+    // deadline lapses). While set, Grok Bot activity must not steal the pose.
+    private(set) var xEngaged = false
     private var target = PetPose.idle
     private var agent = PetPose.idle
     private var manual: PetPose?
@@ -411,6 +414,8 @@ final class DesktopPetController: NSObject {
             agent = pose == .celebrating && manual != nil ? .idle : pose
         }
         guard manual == nil, clickAction == nil, agent != previous else { return }
+        // Remember the agent pose, but let an active X session keep the stage.
+        guard !xEngaged else { return }
         request(agent)
     }
 
@@ -418,18 +423,25 @@ final class DesktopPetController: NSObject {
         guard enabled else { return }
         switch event.lowercased() {
         case "browse", "scroll", "compose":
+            xEngaged = true
             browseDeadline = CACurrentMediaTime() + 10
             if target != .pet_x_like { request(.pet_browse_x) }
         case "like", "bookmark", "retweet", "post", "reply":
             // The reaction lasts 12s. Restart the idle clock only after it finishes.
-            if target == .pet_browse_x {
+            if xEngaged || target == .pet_browse_x {
                 resumeBrowse = true
                 browseDeadline = .infinity
             }
+            xEngaged = true
             request(.pet_x_like, restart: true)
         case "leave":
+            let wasEngaged = xEngaged
+            xEngaged = false
             browseDeadline = nil
-            if target == .pet_browse_x { request(.idle) }
+            resumeBrowse = false
+            if target == .pet_browse_x || (wasEngaged && target == .pet_x_like) {
+                request(manual ?? agent)
+            }
         default: return
         }
     }
@@ -744,7 +756,10 @@ final class DesktopPetController: NSObject {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        if target == .pet_browse_x, let browseDeadline, now >= browseDeadline { request(.idle) }
+        if target == .pet_browse_x, let browseDeadline, now >= browseDeadline {
+            xEngaged = false
+            request(manual ?? agent)
+        }
         let area = panel.screen?.visibleFrame
         if view.tracking || !free { cursorBaseline = cursor }
         let follow = movement == .follow && !view.tracking
@@ -768,6 +783,9 @@ final class DesktopPetController: NSObject {
                     resumeBrowse = false
                     if browseDeadline != nil { browseDeadline = now + 10 }
                     target = next.segment.part == .exit ? .idle : next.pose
+                    // A lone reaction (X not being browsed) must not keep the
+                    // X session latched after the clip ends.
+                    if next.pose != .pet_browse_x { xEngaged = false }
                 } else {
                     if clickAction != nil { clickAction = nil }
                     else if manual == .celebrating {
@@ -826,6 +844,7 @@ final class DesktopPetController: NSObject {
             "simulatedCursorX": simulatedCursorX as Any? ?? NSNull(),
             "movementMode": movement.rawValue, "roaming": movement == .roam,
             "direction": direction.rawValue, "size": size.rawValue, "walkSpeed": walkSpeed,
+            "xEngaged": xEngaged,
             "renderedFrames": rendered, "completedLoops": loops,
             "invalidFrames": invalid + (current?.invalid ?? 0) + (pending?.invalid ?? 0),
             "error": (pending?.player.currentItem?.error ?? current?.player.currentItem?.error)?.localizedDescription ?? ""
