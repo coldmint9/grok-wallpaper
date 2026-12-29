@@ -316,13 +316,39 @@ wallpaper_event("working")
 
 YunFun 如果运行在远程服务器或云端，`127.0.0.1` 指的是它自己所在的机器，无法直接控制这台 Mac。此时需要让本机的 YunFun 执行端发送请求。
 
+## 一键安装 Cursor / Grok Bot 插件（发命令+图片全自动自定义）
+
+在仓库根目录运行：
+
+```bash
+bash plugin/install-plugin.sh --register-mcp
+```
+
+安装完成后：
+
+1. 打开 Cursor，发送 `/customize-wallpaper` 并附上角色图。可选房间风格和包名。Agent 会生成 5 段 3:4 绿幕桌前视频，调用 `matte_chroma_video` 做纯色键抠像和 1:1 无缝循环，再调用 `encode_and_install_pack` 编码、写入 `pack.json`、安装到 `~/Library/Application Support/AgentLiveWallpaper/packs/<slug>/` 并热激活。
+2. 发送 `/customize-pet` 并附上角色图，可选择只做 7 个基础动作或完整 23 段。持续动作按 `enter → loop → exit` 拆开：进入定格、保持循环、退出收起。安装位置是 `~/Library/Application Support/AgentLiveWallpaper/pet-packs/<slug>/`，然后通过桌宠接口热切换。
+3. 发送 `/wallpaper-control` 加上自然语言，例如“改成雨夜”或“桌宠改成中号并跟随鼠标”。
+
+插件文件：
+
+- `.cursor-plugin/plugin.json`：Cursor 插件清单
+- `.mcp.json` 与 `plugin/mcp.json`：stdio MCP 配置
+- `plugin/mcp-server/start.sh`：自动查找 Node
+- `plugin/scripts/matte-chroma.py`：纯色键抠像
+- `plugin/scripts/encode-alpha.swift`：透明 HEVC 编码
+- `plugin/commands/`：三个斜杠命令
+- `plugin/skills/create-wallpaper-pack/` 与 `plugin/skills/create-pet-pack/`
+
+不带 `--register-mcp` 时只安装技能和命令，并打印 MCP 配置，不改 `~/.cursor/mcp.json`。
+
 ## 4. 自定义生成素材包
 
 把一张角色图和一句场景描述交给支持生图、生视频的 Agent，并让它阅读 [create-wallpaper-pack/SKILL.md](../plugin/skills/create-wallpaper-pack/SKILL.md)：
 
 > 请阅读 /Users/mint/workspace/grok-wallpaper/docs/USAGE.md 和 plugin/skills/create-wallpaper-pack/SKILL.md，用这张角色图生成一个有落地窗的赛博书房壁纸包，保存到仓库外的目录，完成后安装并启用。
 
-这个 Skill 只是一份文字流程，不包含生图、生视频或抠图脚本，也不调用特定模型。生成效果和费用取决于 Agent 自己的工具。
+生成画面仍取决于 Agent 自己的生图和生视频工具。抠像、三段拆分、编码、安装和热切换由插件自带的 `matte_chroma_video` 与 `encode_and_install_pack` 完成。
 
 ### 当前有效的目录结构
 

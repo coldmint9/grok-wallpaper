@@ -68,6 +68,18 @@ bash scripts/build-app.sh
 
 脚本会构建并启动 `release/AgentLiveWallpaper.app`。点击屏幕顶部菜单栏的电视图标，可切换动作、暂停壁纸、调节环境或导入本地背景音乐。
 
+## 一键安装 Cursor / Grok Bot 插件（发命令+图片全自动自定义）
+
+安装后，在 Cursor 或 Grok Bot 里发送 `/customize-wallpaper` 或 `/customize-pet`，并附上一张角色图，Agent 会自动完成生成、纯绿幕抠像、无缝循环或 `enter → loop → exit` 三段拆分、逐帧 Alpha 检查、透明 HEVC `.mov` 编码、安装和热切换。`/wallpaper-control` 用来用自然语言控制壁纸、天气、灯光和桌宠。
+
+```bash
+bash plugin/install-plugin.sh --register-mcp
+```
+
+脚本会把技能装到 `~/.cursor/skills/`，把斜杠命令装到 `~/.cursor/commands/`（如果存在 `~/.claude`，也会装到 `~/.claude/commands/`），并把 MCP 服务注册到 `~/.cursor/mcp.json`。合并前会备份已有配置，不会清掉其他 MCP 服务。MCP 通过 `plugin/mcp-server/start.sh` 启动，自动寻找 `node`，不写死用户目录。
+
+MCP 现在有 13 个工具。新增的 `matte_chroma_video` 负责纯色键抠像和循环拆分，`encode_and_install_pack` 负责编码、校验、安装到 `~/Library/Application Support/AgentLiveWallpaper/` 并热激活。目前仅支持 macOS。
+
 ## 接入 Agent
 
 应用运行后，本地接口监听 `127.0.0.1:4789`。先查询状态，再试着让角色开始工作、切换到雨夜，最后发出完成事件。
@@ -124,7 +136,7 @@ curl --noproxy '*' -s http://127.0.0.1:4789/environment \
 
 MCP 可以切换动作、设置环境、列出和安装壁纸包、控制音乐。要制作自己的场景，把一张角色图和场景描述交给支持图片和视频生成的 Agent，让它按 [自定义壁纸指南](plugin/skills/create-wallpaper-pack/SKILL.md) 制作素材包。
 
-当前版本共有 11 个 MCP 工具，还包括状态查询、桌宠控制、模式切换、壁纸开关、动作音效开关和素材包校验。具体接口和素材目录见 `docs/USAGE.md`。
+当前版本共有 13 个 MCP 工具，还包括状态查询、桌宠控制、模式切换、壁纸开关、动作音效开关和素材包校验。具体接口和素材目录见 `docs/USAGE.md`。
 
 - 通过 `GET /pet` 查询桌宠，向 `POST /pet` 发送 `{"enabled":true,"movementMode":"follow"}` 开启跟随，再向 `POST /wallpaper` 发送 `{"enabled":false}` 只保留桌宠。
 - 通过 `plugin/hooks/push-state.sh` 将 Claude Code 或 Codex 的提交消息、调用工具和本轮结束事件映射为 `thinking`、`working` 和 `celebrate`。本轮结束不一定代表任务成功。

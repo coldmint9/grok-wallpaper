@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agent-live-wallpaper": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/plugin/mcp-server/start.sh",
+      "args": [],
+      "env": {
+        "AGENT_WALLPAPER_URL": "http://127.0.0.1:4789"
+      }
+    }
+  }
+}

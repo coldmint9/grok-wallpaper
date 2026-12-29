@@ -489,6 +489,288 @@ async function controlBgm(args) {
   return request("POST", "/bgm", body);
 }
 
+
+import fsSync from "node:fs";
+
+const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function whichSync(name) {
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  dirs.push("/opt/homebrew/bin", "/usr/local/bin", path.join(home(), ".local/bin"));
+  for (const dir of dirs) {
+    const candidate = path.join(dir, name);
+    try {
+      fsSync.accessSync(candidate, fsSync.constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  return null;
+}
+
+async function runProcess(command, args, timeout = 20 * 60 * 1000) {
+  try {
+    const { stdout, stderr } = await execFileAsync(command, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
+    return { stdout, stderr };
+  } catch (e) {
+    const detail = (e.stderr || e.stdout || e.message || "").toString().trim();
+    throw new Error(command + " failed: " + detail);
+  }
+}
+
+function parseJsonOutput(text) {
+  const lines = text.trim().split(/\r?\n/).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try { return JSON.parse(lines[i]); } catch {}
+  }
+  throw new Error("Pipeline script did not return JSON: " + text.slice(-800));
+}
+
+async function pythonForMatte() {
+  const candidates = [
+    path.join(pluginRoot, ".venv", "bin", "python"),
+    path.join(home(), ".local", "share", "grok-wallpaper", "venv", "bin", "python"),
+    whichSync("python3"),
+    "/usr/bin/python3"
+  ].filter(Boolean);
+  for (const python of candidates) {
+    try {
+      await execFileAsync(python, ["-c", "import numpy, PIL"], { timeout: 20000 });
+      return python;
+    } catch {}
+  }
+  throw new Error("No Python with numpy and pillow was found. Run plugin/install-plugin.sh to create plugin/.venv, or install numpy, pillow and scipy.");
+}
+
+async function matteChromaVideo(args) {
+  const script = path.join(pluginRoot, "scripts", "matte-chroma.py");
+  assert(await exists(script), "Missing bundled script: " + script);
+  const python = await pythonForMatte();
+  const cli = [script, "--input", expand(args.input), "--output-dir", expand(args.output_dir), "--mode", args.mode || "loop"];
+  if (args.enter_frame !== undefined) cli.push("--enter-frame", String(args.enter_frame));
+  if (args.peak_frame !== undefined) cli.push("--peak-frame", String(args.peak_frame));
+  if (args.loop_style) cli.push("--loop-style", args.loop_style);
+  if (args.clip_name) cli.push("--clip-name", args.clip_name);
+  if (args.wall_clean) cli.push("--wall-clean");
+  if (args.qa_sheet) cli.push("--qa-sheet", expand(args.qa_sheet));
+  if (args.resize) cli.push("--resize", args.resize);
+  const { stdout, stderr } = await runProcess(python, cli);
+  const report = parseJsonOutput(stdout);
+  if (stderr.trim()) report.stderr = stderr.trim().slice(-2000);
+  return report;
+}
+
+const BUILTIN_SLUGS = new Set(["office_2k_v1", "desktop_pet_v1"]);
+const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function petRoot() {
+  return path.join(home(), "Library", "Application Support", "AgentLiveWallpaper", "pet-packs");
+}
+
+async function copyIfPresent(from, to) {
+  if (!await exists(from)) return false;
+  await fs.mkdir(path.dirname(to), { recursive: true });
+  await fs.cp(from, to, { recursive: true });
+  return true;
+}
+
+async function findDefaultPack() {
+  const candidates = [
+    path.join(repoRoot, "packs", "office_2k_v1"),
+    path.join(repoRoot, "release", "AgentLiveWallpaper.app", "Contents", "Resources", "packs", "office_2k_v1"),
+    "/Applications/AgentLiveWallpaper.app/Contents/Resources/packs/office_2k_v1"
+  ];
+  for (const dir of candidates) if (await exists(path.join(dir, "layered", "room_clean_2k.jpg"))) return dir;
+  return null;
+}
+
+async function sequenceDirs(root) {
+  const found = [];
+  async function walk(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const pngs = entries.filter(e => e.isFile() && /^frame_\d+\.png$/i.test(e.name));
+    if (pngs.length) {
+      found.push(dir);
+      return;
+    }
+    for (const entry of entries) if (entry.isDirectory()) await walk(path.join(dir, entry.name));
+  }
+  await walk(root);
+  return found;
+}
+
+async function encodeSequences(sequencesDir, outputDir) {
+  const script = path.join(pluginRoot, "scripts", "encode-alpha.swift");
+  assert(await exists(script), "Missing bundled encoder: " + script);
+  const swift = whichSync("swift") || "/usr/bin/swift";
+  await fs.mkdir(outputDir, { recursive: true });
+  const { stdout, stderr } = await runProcess(swift, ["-O", script, sequencesDir, "--output-dir", outputDir, "--overwrite"], 30 * 60 * 1000);
+  return { stdout: stdout.trim(), stderr: stderr.trim() };
+}
+
+function wallpaperMetadata(slug, name, placement) {
+  const states = ["waking", "idle", "listening", "thinking", "searching", "loading", "working", "writing", "celebrate"];
+  const pack = {
+    id: slug,
+    name: name || slug,
+    version: "1.0.0",
+    resolution: [2560, 1440],
+    aspectRatio: "16:9",
+    nativeFps: 24,
+    supportedFpsOptions: [24, 30, 60, 120],
+    stateMachine: "STATE_MACHINE.json",
+    defaultState: "idle",
+    states,
+    layeredWindowSkySupported: true,
+    weatherEffectsSupported: true
+  };
+  if (placement) pack.layered = { placement };
+  const definitions = {};
+  for (const state of states) {
+    definitions[state] = {
+      file: "clips/" + state + ".mp4",
+      grokbot_state: state,
+      loopable: state !== "waking" && state !== "celebrate",
+      transitions_to: ["idle"]
+    };
+  }
+  const machine = {
+    name: name || slug,
+    version: "1.0.0",
+    aspect_ratio: "16:9",
+    resolution: [2560, 1440],
+    fps: 24,
+    states: definitions,
+    default_flow: ["idle"]
+  };
+  return { pack, machine };
+}
+
+async function installDirectory(source, destination, force) {
+  const present = await exists(destination);
+  assert(!present || force, "Refusing to overwrite existing pack: " + destination + ". Pass force=true to replace it.");
+  await fs.mkdir(path.dirname(destination), { recursive: true });
+  const temp = await fs.mkdtemp(path.join(path.dirname(destination), ".plugin-install-"));
+  const staged = path.join(temp, "pack");
+  const backup = path.join(temp, "backup");
+  try {
+    await fs.cp(source, staged, { recursive: true });
+    if (present) await fs.rename(destination, backup);
+    try {
+      await fs.rename(staged, destination);
+    } catch (e) {
+      if (present) await fs.rename(backup, destination);
+      throw e;
+    }
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function encodeAndInstallPack(args) {
+  assert(SLUG.test(args.slug), "Invalid slug.");
+  const kind = args.kind;
+  const force = args.force === true;
+  if (BUILTIN_SLUGS.has(args.slug) && !force) {
+    throw new Error("Refusing to overwrite built-in pack '" + args.slug + "'. Choose another slug, or pass force=true.");
+  }
+  const sequences = expand(args.sequences_dir);
+  assert(await exists(sequences), "sequences_dir does not exist: " + sequences);
+  const found = await sequenceDirs(sequences);
+  assert(found.length > 0, "No frame_*.png sequences found under " + sequences);
+
+  const staging = await fs.mkdtemp(path.join(os.tmpdir(), "grok-wallpaper-pack-"));
+  try {
+    if (kind === "desktop_pet") {
+      const encoded = await encodeSequences(sequences, staging);
+      for (const clip of PET_CLIPS) {
+        assert(await exists(path.join(staging, clip + ".mov")), "Desktop pet pack is missing " + clip + ".mov after encoding.");
+      }
+      await fs.writeFile(path.join(staging, "pack.json"), JSON.stringify({
+        id: args.slug,
+        name: args.name || args.slug,
+        type: "desktop_pet",
+        version: "1.0.0"
+      }, null, 2));
+      const destination = path.join(petRoot(), args.slug);
+      const validation = await validatePet(staging);
+      await installDirectory(staging, destination, force);
+      const result = {
+        ok: true,
+        kind,
+        slug: args.slug,
+        path: destination,
+        encoded: encoded.stdout,
+        validation,
+        activated: false
+      };
+      if (args.activate !== false) {
+        try {
+          result.app = await request("POST", "/pet", { pack: args.slug, enabled: true });
+          result.activated = true;
+        } catch (e) {
+          result.ok = false;
+          result.error = "Pet pack was installed but could not be activated: " + e.message;
+        }
+      }
+      return result;
+    }
+
+    const layered = path.join(staging, "layered");
+    await fs.mkdir(layered, { recursive: true });
+    const encoded = await encodeSequences(sequences, layered);
+    for (const clip of DESK_CLIPS) {
+      assert(await exists(path.join(layered, clip + ".mov")), "Wallpaper pack is missing layered/" + clip + ".mov after encoding.");
+    }
+    const base = args.base_pack ? expand(args.base_pack) : await findDefaultPack();
+    assert(base, "No default room pack found. Pass base_pack with a pack that contains layered/room_clean_2k.jpg.");
+    for (const file of ["room_clean_2k.jpg", "window_glass_mask_layered.png", "layered_lights_on_add.png", "layered_lights_off_mul.png"]) {
+      const custom = args.room_dir ? path.join(expand(args.room_dir), file) : null;
+      const fromCustom = custom && await exists(custom);
+      const copied = fromCustom
+        ? await copyIfPresent(custom, path.join(layered, file))
+        : await copyIfPresent(path.join(base, "layered", file), path.join(layered, file));
+      assert(copied, "Missing room asset: " + file);
+    }
+    if (args.room_dir && await exists(path.join(expand(args.room_dir), "skies"))) {
+      await copyIfPresent(path.join(expand(args.room_dir), "skies"), path.join(staging, "skies"));
+    } else {
+      await copyIfPresent(path.join(base, "skies"), path.join(staging, "skies"));
+    }
+    await copyIfPresent(path.join(base, "layered", "audio"), path.join(layered, "audio"));
+    if (args.placement !== undefined) {
+      assert(isObject(args.placement), "placement must be an object.");
+      validatePlacement({ placement: args.placement });
+    }
+    const meta = wallpaperMetadata(args.slug, args.name, args.placement);
+    await fs.writeFile(path.join(staging, "pack.json"), JSON.stringify(meta.pack, null, 2));
+    await fs.writeFile(path.join(staging, "STATE_MACHINE.json"), JSON.stringify(meta.machine, null, 2));
+    const validation = await validatePack(staging);
+    const destination = path.join(installedRoot(), args.slug);
+    await installDirectory(staging, destination, force);
+    const result = {
+      ok: true,
+      kind: "wallpaper",
+      slug: args.slug,
+      path: destination,
+      encoded: encoded.stdout,
+      validation: { ok: true, valid: true, warnings: validation.warnings },
+      activated: false
+    };
+    if (args.activate !== false) {
+      try {
+        result.app = await request("POST", "/packs/activate", { slug: args.slug, path: destination });
+        result.activated = true;
+      } catch (e) {
+        result.ok = false;
+        result.error = "Wallpaper pack was installed but could not be activated: " + e.message;
+      }
+    }
+    return result;
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
+  }
+}
+
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 let installQueue = Promise.resolve();
 const tools = [
@@ -611,6 +893,39 @@ const tools = [
       const { root, pack, warnings } = await validatePack(args.pack_dir);
       return { ok: true, valid: true, type: "wallpaper", path: root, id: pack.id, name: pack.name, warnings };
     }
+    },
+  {
+    name: "matte_chroma_video",
+    description: "Matte a green-screen video into transparent PNG frames with pure chroma key and neutral despill. mode=loop builds a 1:1 seamless ping-pong loop, mode=three-part splits enter/loop/exit at enter_frame, mode=oneshot keeps the original order. Returns a frame-by-frame alpha audit: green spill, magenta halo, corner alpha, and seam difference.",
+    inputSchema: schema({
+      input: { type: "string", minLength: 1, description: "Green-screen .mp4 or .mov, or a directory of PNG frames." },
+      output_dir: { type: "string", minLength: 1, description: "Directory for the transparent PNG sequence." },
+      mode: { type: "string", enum: ["loop", "three-part", "oneshot"], description: "Defaults to loop." },
+      enter_frame: { type: "number", description: "Source frame where the sustained pose begins. Used by three-part." },
+      peak_frame: { type: "number", description: "Optional ping-pong turnaround frame for loop mode." },
+      loop_style: { type: "string", enum: ["pingpong", "forward", "auto"] },
+      clip_name: { type: "string", description: "For three-part, write <clip_name>_enter, <clip_name>_loop and <clip_name>_exit." },
+      wall_clean: { type: "boolean", description: "Remove a generated green wall panel connected to the frame border." },
+      qa_sheet: { type: "string", description: "Optional PNG contact sheet path." },
+      resize: { type: "string", description: "Optional output size such as 720x1280." }
+    }, ["input", "output_dir"]),
+    run: args => matteChromaVideo(args)
+  },
+  {
+    name: "encode_and_install_pack",
+    description: "Encode transparent PNG sequences into HEVC-with-Alpha .mov files, write pack metadata, validate the pack, install it into ~/Library/Application Support/AgentLiveWallpaper/{packs,pet-packs}/<slug>/, and optionally hot-activate it. Built-in packs office_2k_v1 and desktop_pet_v1 are not overwritten unless force=true.",
+    inputSchema: schema({
+      kind: { type: "string", enum: ["wallpaper", "desktop_pet"] },
+      slug: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      sequences_dir: { type: "string", minLength: 1, description: "Directory whose subfolders contain frame_0000.png sequences named after the clips." },
+      name: { type: "string", description: "Display name stored in pack.json." },
+      placement: { type: "object", description: "Optional layered placement {x, y, scale} for a wallpaper pack." },
+      room_dir: { type: "string", description: "Optional directory containing custom room_clean_2k.jpg and related layered room files." },
+      base_pack: { type: "string", description: "Pack used to copy the default room, masks, lights and skies. Defaults to office_2k_v1." },
+      activate: { type: "boolean", description: "Hot-activate after install. Defaults to true." },
+      force: { type: "boolean", description: "Allow replacing an existing pack, including a built-in slug." }
+    }, ["kind", "slug", "sequences_dir"]),
+    run: args => encodeAndInstallPack(args)
   }
 ];
 

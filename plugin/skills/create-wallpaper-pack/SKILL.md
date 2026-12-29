@@ -9,7 +9,23 @@ Turn **one user-supplied character image + one short scene description** into a 
 
 If the user did not provide a character image, ask for one. If they omitted the scene, choose a fitting interior with windows. Use only images the user is allowed to use. Keep the character's identity, clothing, colors, and art style consistent with the reference.
 
-Run the MCP server on the Mac that runs AgentLiveWallpaper. If you generate assets in the cloud, transfer the finished pack directory to that Mac before installing it.
+Run the MCP server on the Mac that runs AgentLiveWallpaper.
+
+## One command / 一键自定义
+
+If the user runs `/customize-wallpaper` with a character image, follow `plugin/commands/customize-wallpaper.md` and do not stop for preview approval.
+
+Preferred local steps on the Mac that runs the app:
+
+1. Generate the five native 3:4 green-screen desk videos.
+2. Call MCP `matte_chroma_video` for each video with `mode: "loop"`. Require `green_spill_pixels = 0`, `magenta_pixels = 0`, and `corner_alpha_max = 0`.
+3. Call MCP `encode_and_install_pack` with `kind: "wallpaper"`, the slug, `sequences_dir`, optional `placement`, and `activate: true`.
+
+`matte_chroma_video` runs `plugin/scripts/matte-chroma.py`. `encode_and_install_pack` runs `plugin/scripts/encode-alpha.swift`, writes `pack.json` and `STATE_MACHINE.json`, copies the default room unless `room_dir` is given, validates the pack, installs it under `~/Library/Application Support/AgentLiveWallpaper/packs/<slug>/`, and hot-activates it. Built-in slug `office_2k_v1` is refused unless `force: true`.
+
+The manual encoder commands below remain valid when the MCP tools are unavailable.
+
+ If you generate assets in the cloud, transfer the finished pack directory to that Mac before installing it.
 
 ## Output layout
 

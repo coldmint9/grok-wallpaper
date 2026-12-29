@@ -1,0 +1,14 @@
+{
+  "name": "grok-wallpaper",
+  "displayName": "Grok Live Wallpaper & Desktop Pet Studio",
+  "version": "0.2.0",
+  "description": "Give one slash command and a reference image to generate, matte, loop, encode, install, and hot-activate a custom macOS live wallpaper or desktop pet.",
+  "author": "coldmint9",
+  "repository": "https://github.com/coldmint9/grok-wallpaper",
+  "mcpServers": "./plugin/mcp.json",
+  "skills": [
+    "./plugin/skills/create-wallpaper-pack",
+    "./plugin/skills/create-pet-pack"
+  ],
+  "commands": "./plugin/commands"
+}
